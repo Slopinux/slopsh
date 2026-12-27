@@ -38,8 +38,8 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 - slopsh `$(...)` costs one fork per substitution and its output is never split into
   fields, so `for f in $(ls)`-style scripts need rewriting (D-027); glob results are
-  sorted by insertion sort, bounded by the 4,096-argument limit. Backquotes and
-  `$((...))` are syntax errors.
+  sorted by insertion sort, bounded by the 4,096-argument limit. Backquotes are a
+  syntax error.
 - slopsh here-documents use `memfd_create(2)`; a project-built kernel must keep
   `CONFIG_MEMFD_CREATE` (D-028). `cd` is physical only (no `-L`, no `CDPATH`), and
   case patterns treat expansion results literally, and a here-document inside
@@ -58,6 +58,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ## Next tasks
 
-1. Move to its own repository ([the steps](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md#moving-a-component), D-249,
-   slopsh-001). The files are ready; the first release there is 0.1.1, because 0.1.0 was made here.
+1. 0.1.1 of 2026-12-27 is the first release from this repository, and it is in `dev`. Next, in
+   Slopinux/slopinux: use the published package and remove the copy of these files
+   ([the steps](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md#moving-a-component), D-249, slopsh-001).
 2. Stage 7 (bugs and known issues, D-032).
