@@ -42,11 +42,10 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
 - `tests/slopsh/boot.sl`, in a booted Slopinux in QEMU (D-240) — what needs the real system: a
   script with a `#!` line that the kernel starts, `~root` from `/etc/passwd`, root's access to
   a file with mode 0, `/dev/console`, and signals, traps and a background job. `make run-tests`
-  runs it in slopsh's own repository. In `Slopinux/slopinux`, `make run-test-sdk` writes that
-  repository and does the same, and `make split-test-slopsh` runs `slopsh-fuzz`, `make release`
+  runs it. In `Slopinux/slopinux`, `make run-test-sdk` writes this repository from the copy there and does the same, and `make split-test-slopsh` runs `slopsh-fuzz`, `make release`
   and `slopsh-test` with the recipe's program there (D-249).
 
-## In slopsh's own repository
+## What runs here
 
 `make check` runs `slopsh-test`, `slopsh-test-ubsan`, `slopsh-fuzz`, GCC's analyzer for every C
 source, a second build of `slopsh` and its two UBSan builds, and the check that those have traps
@@ -56,8 +55,14 @@ and link the UBSan library. The two host suites run alone, because they depend o
 
 ## Suites that stay in Slopinux/slopinux
 
-They need other components or whole images. After the move they run with the pinned `slopsh`
-package.
+They need other components or whole images. Until the images there take the published `slopsh` package,
+they build the copy of these files in that repository, which nobody edits any more. **So no test there sees
+a change that is made here.** Before the release of a changed program, run `run-test-slopsh` and `run-test-slopinit` in a checkout of
+Slopinux/slopinux with `slopsh/` and `tests/slopsh/` from here copied over its own.
+
+`tests/slopsh/posix.sl` and `config/slop/slopsh-root.conf` stay in Slopinux/slopinux too: `slopinit`'s
+self-test runs the first, and the images have the second. No test compares them, so change both
+places.
 
 | Suite | Needs |
 |---|---|

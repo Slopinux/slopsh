@@ -758,7 +758,8 @@ decision file; the rules and the index of all decisions are in
      does not have. They were audited when they were built, and the SDK's checksums cover them.
   3. The recipe compiles with `-O1`. Without it, the three tests of nested scripts with a 1 MiB
      stack fail (D-149); with it, the whole suite passes.
-  4. The first release is 0.1.0, and that number is only in `settings.mk`, because
+  4. The first release from there is 0.1.1, because 0.1.0 was made in Slopinux/slopinux (D-275), and
+     that number is only in `settings.mk`, because
      `slopsh --version` prints the version of the language.
 - **Alternatives:** the signed `slopbox` package needs a repository, keys and the network for
   every test run. The host's commands instead of `slopbox` would test another combination
