@@ -2,7 +2,7 @@
 
 Decisions that apply only to slopsh. Numbers are shared with every other
 decision file; the rules and the index of all decisions are in
-[docs/DECISIONS.md](../DECISIONS.md).
+[docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md).
 
 ---
 
@@ -747,7 +747,7 @@ decision file; the rules and the index of all decisions are in
 ## slopsh-001 — slopsh's own repository takes slopbox and spam from the SDK
 
 - **Date:** 2026-12-23 · **Status:** the owner approved the step
-  ([DECENTRALIZATION.md](../DECENTRALIZATION.md), phase 4); the details are proposed for review.
+  ([DECENTRALIZATION.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md), phase 4); the details are proposed for review.
 - **Problem:** almost every case of `slopsh-test` runs `slopbox`, and one runs `spam`. slopsh's
   own repository (D-249) has neither. The recipe there builds slopsh with `slopcc`.
 - **Choice:**
@@ -773,4 +773,4 @@ decision file; the rules and the index of all decisions are in
 - D-137 (Stage 8 #12 part 6): slopsh's Tab asks `spam completion` for the
   arguments of `spam` through a bounded helper run (`slopsh/complete-hook.c`).
   The record, its bounds and the open questions are in
-  [docs/spam/DECISIONS.md](../spam/DECISIONS.md#d-137--spam-completion-the-slopsh-completion-hook-and-metapackages).
+  [docs/spam/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/spam/DECISIONS.md#d-137--spam-completion-the-slopsh-completion-hook-and-metapackages).
