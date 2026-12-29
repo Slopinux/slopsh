@@ -638,7 +638,9 @@ esac
     def test_completion_hook_with_the_real_spam(self):
         (self.work / "spam").symlink_to(SPAM)
         session = self.editor_terminal(HOME=str(self.work))
-        self.assertIn(b"\r\nspam 0.1.0\r\n", session.run(b"spam --vers\t"))
+        version = subprocess.run([SPAM, "--version"], capture_output=True, check=True).stdout.strip()
+        self.assertRegex(version, rb"\Aspam [0-9.]+\Z")
+        self.assertIn(b"\r\n" + version + b"\r\n", session.run(b"spam --vers\t"))
         # --user: as root a bare `spam repo list` would read the host's /var/lib/spam.
         self.assertIn(b"no repositories configured", session.run(b"spam --user repo li\t"))
 
