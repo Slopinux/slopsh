@@ -43,6 +43,8 @@ a newline, slopsh starts a new line before the prompt, also with `TERM=dumb`, so
 | Home / End, Ctrl-A / Ctrl-E | Move to the start / end of the current physical line. |
 | Backspace / Delete, Ctrl-D | Delete the character before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
 | Ctrl-U / Ctrl-K | Delete to the start / end of the current physical line. |
+| Ctrl-W | Delete the word before the cursor, up to a blank or the start of the line. |
+| Ctrl-L | Clear the screen and show the prompt and the draft again at the top. |
 | Up / Down | Move between physical lines; at the top / bottom, recall older / newer history. |
 | Ctrl-P / Ctrl-N | Recall older / newer history directly. Down past the newest entry restores the draft and cursor. |
 | Ctrl-R | Search history backwards by substring as you type. Repeat Ctrl-R for an older match; Enter copies the match into the editor; Ctrl-G or Escape cancels the search. |

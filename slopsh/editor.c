@@ -456,6 +456,16 @@ static int complete_at_cursor(struct sh_editor *edit, struct sh_state *shell)
     return size == 0 ? -1 : insert(edit, addition, size);
 }
 
+/* Start of the word before the cursor and the blanks after it, on the cursor's line. */
+static size_t word_start(const char *text, size_t cursor)
+{
+    while (cursor != 0 && (text[cursor - 1] == ' ' || text[cursor - 1] == '\t'))
+        cursor--;
+    while (cursor != 0 && strchr(" \t\n", text[cursor - 1]) == NULL)
+        cursor--;
+    return cursor;
+}
+
 static int edit_key(struct sh_editor *edit, struct sh_state *shell, int key,
                     const struct display *display)
 {
@@ -490,6 +500,9 @@ static int edit_key(struct sh_editor *edit, struct sh_state *shell, int key,
         break;
     case 21:
         erase(edit, line_start(edit->text, edit->cursor), edit->cursor);
+        break;
+    case 23:
+        erase(edit, word_start(edit->text, edit->cursor), edit->cursor);
         break;
     case 11:
         erase(edit, edit->cursor, line_end(edit->text, edit->cursor));
@@ -649,7 +662,10 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
             redraw_pending = 0;
         }
         int changed = 0;
-        if (search.active || key == 18) {
+        if (key == 12) {              /* Ctrl-L: a clean screen, in the default colours */
+            if (fputs("\033[0m\033[H\033[2J", stderr) == EOF || fputs(prompt, stderr) == EOF)
+                break;
+        } else if (search.active || key == 18) {
             changed = search_key(edit, &search, key);
         } else if (key == '\r' || key == '\n') {
             if (display.suggestion != NULL && draw(edit, &display, &search, 0) < 0)

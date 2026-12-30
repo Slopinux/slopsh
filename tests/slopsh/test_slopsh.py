@@ -732,6 +732,37 @@ esac
         self.assertIn(b"\r\n[a]", session.run(b"printf '[%s]' a\x1b[["))
         self.assertIn(b"\r\n[ba]", session.run(b"printf '[%s]' a\x1b[[\x1b[Db"))
 
+    def test_editor_deletes_the_word_before_the_cursor(self):
+        session = self.editor_terminal()
+        for typed, output in (
+                (b"printf '[%s]' a bc\x17d", b"[a][d]"), (b"printf '[%s]' a bc  \t\x17d", b"[a][d]"),
+                (b"printf '[%s]' a bcd\x1b[D\x17", b"[a][d]"), (b"x\x17\x17printf '[%s]' a", b"[a]"),
+                ("printf '[%s]' a zażółć/ł\x17d".encode(), b"[a][d]"),
+                # A quoted word with a blank is two words here, as in the line of a terminal.
+                (b"printf '[%s]' 'a bc\x17d'", b"[a d]"),
+                # The line before this one stays.
+                (b"printf '[%s]' 'a\nbc\x17\x17d'", b"[a\r\nd]")):
+            with self.subTest(typed=typed):
+                self.assertIn(b"\r\n" + output, session.run(typed))
+
+    def test_editor_clears_the_screen(self):
+        session = self.editor_terminal(columns=40)
+        session.run(b"printf 'rubbish\\n\\033[41m'")
+        session.send(b"printf '[%s]' ab\x1b[D\x0c")
+        shown = session.read_until(b"\x1b[2J")
+        self.assertTrue(shown.endswith(b"\x1b[0m\x1b[H\x1b[2J"), shown)
+        # The line is still there, with the cursor where it was.
+        shown = session.run(b"c", marker=b"[acb]\n\rslopsh$ ")
+        self.assertEqual(screen(b"\x1b[H\x1b[2J" + shown, 40), ["slopsh$ printf '[%s]' acb", "[acb]",
+                                                                "slopsh$"])
+        # So it is at the second line of a command, and while a search is open.
+        session.run(b"printf '[%s]' 'a", marker=b"> ")
+        self.assertIn(b"\r\n[a\r\nbc]", session.run(b"b\x0cc'"))
+        session.send(b"\x12acb\x0c")
+        session.read_until(b"\x1b[2J")
+        self.assertIn(b"search: acb", visible(session.read_until(b"acb")))
+        self.assertIn(b"\r\n[acb]", session.run(b"\n", marker=b"]\n\rslopsh$ "))
+
     def test_editor_accepts_only_the_visible_suggestion(self):
         # 30 columns: 21 cells after the prompt, 16 for the draft and 5 for the
         # preview, so only "abcde" of the history suffix is on the screen.
