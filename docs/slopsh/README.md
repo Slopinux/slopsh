@@ -715,7 +715,8 @@ cd ~/src; ls ~admin
   with status 1, at the prompt the command fails. **`${NAME:+word}`/`${NAME+word}`**
   give `word` if the parameter is set (and not empty, with `:`), else nothing.
   `NAME` may be a variable, a positional parameter (`${10:-x}`) or a special one
-  (`${@:-none}`, `${?:-}`). `word` is expanded only when it is used; it may hold
+  (`${@:-none}`, `${?:-}`). The value of `"${@:-none}"` is one argument for each
+  positional parameter, like `"$@"`. `word` is expanded only when it is used; it may hold
   blanks, quotes, `$...`, `$(...)` and newlines, and ends at the matching
   unquoted `}` (`\}` and `"}"` are literal). `${...}` words nest at most 100
   deep (more is a syntax error, "expansions nested too deeply"). Inside double quotes and
@@ -829,7 +830,7 @@ reason.
 | 2.3 | `#` starts a comment only at the start of a word; `;` and other operators end words | `test_comment_and_semicolon_boundaries` |
 | 2.4 | Reserved words are recognised only unquoted and in command position | `test_reserved_words_only_unquoted_in_command_position`, `test_if_elif_else` |
 | 2.5.1 | Positional parameters `$1`…; `${10}` for ten and above; `$10` is `$1` then `0` | `test_positional_and_special_parameters` |
-| 2.5.2 | `$@` gives one field per parameter (none when there are none), `"$*"` one field | `test_all_positional_parameters` |
+| 2.5.2 | `$@` gives one field per parameter (none when there are none), also as the value of `"${@:-w}"`; `"$*"` one field | `test_all_positional_parameters`, `test_all_positional_parameters_with_a_default` |
 | 2.5.2 | `$#`, `$?`, `$$`, `$0` (unchanged in functions), `$!` (empty before the first `&`) | `test_positional_and_special_parameters`, `test_functions`, `test_background_lists_and_last_pid` |
 | 2.5.3 | `PATH` search (empty component is the current directory), `HOME`, `PWD`, `OLDPWD` | `test_local_path_and_empty_path_component`, `test_cd` |
 | 2.6.1 | Tilde expansion at a word's start and after `=`/`:` in assignments: `HOME`, `/etc/passwd`, quoted prefixes kept | `test_tilde_expansion` |

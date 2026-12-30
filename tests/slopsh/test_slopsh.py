@@ -2547,6 +2547,25 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                      output=b"[a][**][a][*]")
         self.command('cd g; printf "[%s]" "$@"*', "sh", "a", output=b"[a1][a2]")
 
+    def test_all_positional_parameters_with_a_default(self):
+        # The value of "$@" stays a list of fields when the operator gives the value.
+        for word, args, output in (
+                ('"${@:-x}"', ("a b", "c"), b"[a b][c]"), ('"${@-x}"', ("a b", "c"), b"[a b][c]"),
+                ('"${@:=x}"', ("a b", "c"), b"[a b][c]"), ('"${@:?x}"', ("a b", "c"), b"[a b][c]"),
+                ('${@:-x}', ("a b", "c"), b"[a b][c]"), ('${*:-x}', ("a b", "c"), b"[a b][c]"),
+                ('"${*:-x}"', ("a b", "c"), b"[a b c]"), ('"${*-x}"', ("a b", "c"), b"[a b c]"),
+                ('"<${@:-x}>"', ("a b", "c"), b"[<a b][c>]"),
+                ('"${@:-x}"', ("a b", ""), b"[a b][]"), ('"${@-x}"', ("",), b"[]"),
+                ('"${@:-x}"', ("",), b"[x]"), ('"${@:-x}"', (), b"[x]"), ('"${@-}"', (), b"[]"),
+                ('"${@:-x}"', ("*",), b"[*]"), ('"${@:-x}"', ("*", "?"), b"[*][?]"),
+                ('"${1+"$@"}"', ("a b", "c"), b"[a b][c]"), ('"${@+"$@"}"', ("a b", "c"), b"[a b][c]"),
+                ('"${nothing:-"$@"}"', ("a b", "c"), b"[a b][c]")):
+            with self.subTest(word=word, args=args):
+                self.command(f'for f in {word}; do printf "[%s]" "$f"; done', "n", *args,
+                             output=output)
+        # One string is needed here, so they are joined.
+        self.command('x="${@:-x}"; printf "[%s]" "$x"', "n", "a b", "c", output=b"[a b c]")
+
     def test_all_positional_parameters_errors(self):
         for text, message in (("printf %s ${@x}", b"expected '}' after parameter"),
                               ("printf %s ${-x}", b"expected '}' after parameter")):
