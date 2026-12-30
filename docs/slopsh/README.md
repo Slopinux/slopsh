@@ -259,7 +259,10 @@ exit "$?"
   fall back to another interpreter on `ENOEXEC`.
 - A child exit code is a normal result. slopsh reports `128 + signal` for a child
   terminated by a signal, 127 for a command it could not find, and 126 for a
-  command it could not execute. Failure to expand words or use a system API
+  command it could not execute. A name without `/` that is in no directory of `PATH`
+  gives `slopsh: NAME: command not found`. Otherwise the message is the reason of the
+  kernel, such as `Permission denied`; a script whose interpreter is missing gives
+  `No such file or directory` and 126. Failure to expand words or use a system API
   returns 1; syntax and usage errors return 2. A nonzero command result does not
   terminate a script. A syntax error stops a script and discards the offending
   command; interactively it returns to the prompt. EOF returns the last status (0
@@ -848,7 +851,7 @@ reason.
 | 2.7.4 | Here-documents `<<` and `<<-` (tabs removed); a quoted delimiter disables expansion; several per line in order | `test_here_documents`, `test_here_document_errors` |
 | 2.8.1 | A syntax error runs nothing of that command; a redirection error on a special builtin ends a non-interactive shell; an interactive shell continues | `test_syntax_error_prevents_execution_of_that_line`, `test_bad_redirection_on_special_builtin_stops_noninteractive_input`, `test_prompt_and_recovery_on_a_pty` |
 | 2.8.1 | A variable assignment error (assigning a readonly variable) runs nothing of that command and ends a non-interactive shell; an interactive shell continues | `test_prefix_assignment_errors`, `test_readonly_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
-| 2.8.2 | Exit status 127 for a command not found, 126 for one not executable (the `PATH` search continues past `EACCES`), 128 + n for a command ended by signal n | `test_statuses`, `test_path_search_continues_after_eacces`, `test_wait_reports_signal_status` |
+| 2.8.2 | Exit status 127 for a command not found, 126 for one not executable (the `PATH` search continues past `EACCES`), 128 + n for a command ended by signal n | `test_statuses`, `test_command_not_found_and_not_startable`, `test_path_search_continues_after_eacces`, `test_wait_reports_signal_status` |
 | 2.9.1 | Command search: special builtins, then functions, then regular builtins, then `PATH` | `test_functions`, `test_function_definitions_and_scope`, `test_path_search_continues_after_eacces` |
 | 2.9.1 | Assignments are not exported unless `export`ed; exported variables reach commands | `test_assignment_order_and_environment` |
 | 2.9.1 | Prefix assignments are expanded in order after the other words and the redirections; a program gets them in its environment only, a regular builtin only while it runs, a special builtin keeps them in the shell; with no command name they apply to the shell | `test_prefix_assignments`, `test_command` |

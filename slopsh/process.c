@@ -8,22 +8,30 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static int missing(int error)
+/* Whether execve failed because there is no such file. If there is one, ENOENT is
+ * about its interpreter. */
+static int missing(const char *file, int error)
 {
-    return error == ENOENT || error == ENOTDIR;
+    struct stat info;
+    return (error == ENOENT || error == ENOTDIR) && stat(file, &info) < 0;
 }
 
-static int exec_command(char **argv, const char *path)
+/* Returns only when nothing was started: the reason, with *found = 0 if there is no
+ * file for the command. */
+static int exec_command(char **argv, const char *path, int *found)
 {
     char file[4096];                    /* Linux pathname limit, including NUL */
     size_t name_length = strlen(argv[0]);
     int saved_error = ENOENT;
 
+    *found = 0;
     sh_signals_exec();                 /* the command gets the startup signal mask */
 
     if (strchr(argv[0], '/') != NULL) {
         execve(argv[0], argv, environ);
-        return errno;
+        saved_error = errno;
+        *found = !missing(argv[0], saved_error);
+        return saved_error;
     }
 
     for (;;) {
@@ -32,8 +40,9 @@ static int exec_command(char **argv, const char *path)
         size_t prefix = length + (length != 0);
 
         if (prefix >= sizeof file || name_length >= sizeof file - prefix) {
-            if (saved_error == ENOENT)
+            if (!*found)
                 saved_error = ENAMETOOLONG;
+            *found = 1;
         } else {
             if (length != 0) {
                 memcpy(file, path, length);
@@ -41,10 +50,14 @@ static int exec_command(char **argv, const char *path)
             }
             memcpy(file + prefix, argv[0], name_length + 1);
             execve(file, argv, environ);
-            if (errno == EACCES)
-                saved_error = errno;
-            else if (!missing(errno))
-                return errno;
+            int error = errno;
+            if (!missing(file, error)) {
+                saved_error = error;
+                *found = 1;
+                /* The search goes on after a file that these keep from starting. */
+                if (error != EACCES && error != ENOENT && error != ENOTDIR)
+                    return error;
+            }
         }
         if (end == NULL)
             return saved_error;
@@ -97,9 +110,12 @@ int sh_exec(char **argv, const char *path)
         return 127;
     }
 
-    int error = exec_command(argv, path);
-    (void)fprintf(stderr, "slopsh: %s: %s\n", argv[0], strerror(error));
-    return missing(error) ? 127 : 126;
+    int found;
+    int error = exec_command(argv, path, &found);
+    int searched = strchr(argv[0], '/') == NULL;
+    (void)fprintf(stderr, "slopsh: %s: %s\n", argv[0],
+                  searched && !found ? "command not found" : strerror(error));
+    return found ? 126 : 127;
 }
 
 int sh_wait(pid_t pid)

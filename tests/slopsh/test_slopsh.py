@@ -1100,6 +1100,36 @@ printf '<%s>' "${alias}" """)
         self.command('""', status=127, diagnostic=b"empty command name")
         self.command(":", output=b"")
 
+    def test_command_not_found_and_not_startable(self):
+        (self.work / "bad-script").write_text("#!/nonexistent\n")
+        (self.work / "bad-script").chmod(0o700)
+        (self.work / "closed").touch(mode=0o600)
+        (self.work / "dangling").symlink_to("nowhere")
+        for text, status, message in (
+                # In no directory of PATH.
+                ("nosuch", 127, b"nosuch: command not found"),
+                ("nosuch | cat", 0, b"nosuch: command not found"),
+                ("dangling", 127, b"dangling: command not found"),
+                ("exec nosuch", 127, b"nosuch: command not found"),
+                ("command nosuch", 127, b"nosuch: command not found"),
+                ("PATH=; nosuch", 127, b"nosuch: command not found"),
+                ("PATH=/nonexistent:printf nosuch", 127, b"nosuch: command not found"),
+                # A path name says what is wrong with it.
+                ("./nosuch", 127, b"./nosuch: No such file or directory"),
+                ("printf/x", 127, b"printf/x: Not a directory"),
+                # The file is there, but cannot be started.
+                ("closed", 126, b"closed: Permission denied"),
+                ("bad-script", 126, b"bad-script: No such file or directory"),
+                ("./bad-script", 126, b"./bad-script: No such file or directory")):
+            with self.subTest(text=text):
+                result = self.run_shell("-c", text)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (status, b"", b"slopsh: " + message + b"\n"))
+        # A file that cannot be started does not end the search.
+        (self.work / "first").mkdir()
+        (self.work / "bad-script").rename(self.work / "first" / "printf")
+        self.command('PATH="first:$PATH"; printf ok', output=b"ok")
+
     def test_logout_builtin(self):
         self.command("logout 17", status=17)
         self.command("printf before; logout 7; printf after", status=7,
@@ -2630,7 +2660,7 @@ x=1 :; printf '%s|' "$x"; env | slopbox grep -c 'x='; :""",
         # background commands get them too.
         self.command("""PATH=/nonexistent printf a; printf '%s|' "$?"
 x=1 env | slopbox grep 'x='; x=2 env >bg & wait; slopbox grep 'x=' bg""",
-                     output=b"127|x=1\nx=2\n", diagnostic=b"printf: No such file or directory")
+                     output=b"127|x=1\nx=2\n", diagnostic=b"printf: command not found")
         # They are expanded after the redirections.
         (self.work / "input").write_bytes(b"from-file")
         self.command("""x=$(cat) env <input | slopbox grep 'x='""", output=b"x=from-file\n")
@@ -2709,8 +2739,8 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
 
     def test_exec_errors(self):
         (self.work / "plain").write_bytes(b"#!/nonexistent\n")
-        for text, status, message in (("exec nosuch", 127, b"nosuch: No such file"),
-                                      ("f() { :; }; exec f", 127, b"f: No such file"),
+        for text, status, message in (("exec nosuch", 127, b"nosuch: command not found"),
+                                      ("f() { :; }; exec f", 127, b"f: command not found"),
                                       ("exec ./plain", 126, b"./plain: Permission denied"),
                                       ("exec <missing", 1, b"redirect fd 0 (missing)"),
                                       ("exec <missing printf no", 1, b"redirect fd 0")):
@@ -2757,7 +2787,7 @@ command : <missing; printf '%s|' "$?" """,
         self.command("command -V nosuch; printf '%s' \"$?\"", output=b"1",
                      diagnostic=b"slopsh: command: nosuch: not found")
         self.command("command nosuch; printf '%s' \"$?\"", output=b"127",
-                     diagnostic=b"nosuch: No such file or directory")
+                     diagnostic=b"nosuch: command not found")
         for text in ("command -x printf", "command -v", "command -V -- "):
             with self.subTest(text=text):
                 self.command(f"{text}; printf '%s' \"$?\"", output=b"2",
@@ -2767,7 +2797,7 @@ command : <missing; printf '%s|' "$?" """,
 
     def test_interactive_exec_failure_and_readonly_keep_the_shell(self):
         session = self.terminal()
-        self.assertIn(b"nosuch: No such file", session.run(b"exec nosuch"))
+        self.assertIn(b"nosuch: command not found", session.run(b"exec nosuch"))
         self.assertIn(b"x: readonly variable", session.run(b"readonly x=1; x=2 printf no"))
         self.assertIn(b"127|", session.run(b"exec nosuch 2>/dev/null; printf '%s|' $?"))
         # Signals are still handled by the shell: Ctrl-C cancels the typed line.
