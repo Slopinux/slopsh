@@ -50,6 +50,8 @@ a newline, slopsh starts a new line before the prompt, also with `TERM=dumb`, so
 | Enter | Submit the whole buffer. If the parser needs more input, it appends a newline and opens the `> ` prompt. |
 | Ctrl-C | Discard the whole draft and return to the prompt with status 130. |
 
+Function keys and other unfamiliar key sequences do nothing.
+
 Use Up or Left at `> ` to revise an earlier line before the command runs. The
 editor displays the current physical line in a horizontally scrolling row; an
 earlier line is labelled with its number. The editor displays selected UTF-8

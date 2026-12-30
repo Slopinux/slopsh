@@ -720,6 +720,18 @@ esac
         self.assertIn(b"\r\n<ok>\r\n", result)
         self.assertNotIn(b"NUL byte", result)
 
+    def test_editor_ignores_function_keys(self):
+        # F1 to F5 of the Linux console, F1 to F4 of xterm, F5 and Shift-F5 of both.
+        keys = [b"\x1b[[" + letter for letter in (b"A", b"B", b"C", b"D", b"E")]
+        keys += [b"\x1bOP", b"\x1bOS", b"\x1b[15~", b"\x1b[15;2~"]
+        session = self.editor_terminal()
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn(b"\r\n[ab]", session.run(b"printf '[%s]' a" + key + b"b"))
+        # What follows the two brackets is a key only if it can be one.
+        self.assertIn(b"\r\n[a]", session.run(b"printf '[%s]' a\x1b[["))
+        self.assertIn(b"\r\n[ba]", session.run(b"printf '[%s]' a\x1b[[\x1b[Db"))
+
     def test_editor_accepts_only_the_visible_suggestion(self):
         # 30 columns: 21 cells after the prompt, 16 for the draft and 5 for the
         # preview, so only "abcde" of the history suffix is on the screen.

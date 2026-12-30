@@ -415,6 +415,14 @@ static int decode(unsigned char byte, unsigned *escape, unsigned *parameter)
         *parameter = 0;
         return KEY_NONE;
     }
+    if (*escape == 2 && byte == '[' && *parameter == 0) {
+        *escape = 3;                   /* F1 to F5 on the Linux console: ESC [ [ A */
+        return KEY_NONE;
+    }
+    if (*escape == 3 && byte >= 0x20 && byte < 0x7f) {
+        *escape = 0;
+        return KEY_NONE;
+    }
     if (*escape == 2 && byte >= 0x20 && byte < 0x40) {
         *parameter = *parameter == 0 && byte >= '1' && byte <= '9' ? byte - '0' : 10;
         return KEY_NONE;
