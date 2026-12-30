@@ -89,13 +89,28 @@ const char *sh_p_gap(const char *cursor)
     return cursor;
 }
 
-/* Returns the end of `keyword` if it stands as an unquoted word at cursor. */
+/* Returns the end of `keyword` if it stands as an unquoted word at cursor. A
+ * backslash-newline after it is no part of the word. */
 const char *sh_p_keyword(const char *cursor, const char *keyword)
 {
     size_t length = strlen(keyword);
-    if (strncmp(cursor, keyword, length) != 0 || !sh_word_end(cursor[length]))
+    if (strncmp(cursor, keyword, length) != 0)
         return NULL;
-    return cursor + length;
+    cursor += length;
+    while (cursor[0] == '\\' && cursor[1] == '\n')
+        cursor += 2;
+    return sh_word_end(*cursor) ? cursor : NULL;
+}
+
+/* Something else is required at cursor. The error is incomplete, so the caller may
+ * read on, if the input ends there or with a backslash that joins the next line. */
+const char *sh_p_missing(struct sh_parser *parser, const char *cursor, const char *message)
+{
+    const char *end = cursor;
+    while (!sh_word_end(*end) && *end != '\\')
+        end++;
+    return sh_p_fail(parser, cursor, message,
+                     *cursor == '\0' || (end[0] == '\\' && end[1] == '\0'));
 }
 
 static const char *any_keyword(const char *cursor, const char *const *words, size_t count)
@@ -322,7 +337,7 @@ const char *sh_p_redirects(struct sh_parser *parser, const char *cursor,
         cursor = NULL;
     free(scanned);
     if (cursor != NULL && !sh_p_command_end(*cursor) && !sh_p_list_end(cursor))
-        return sh_p_fail(parser, cursor, "expected a separator after a compound command", 0);
+        return sh_p_missing(parser, cursor, "expected a separator after a compound command");
     return cursor;
 }
 

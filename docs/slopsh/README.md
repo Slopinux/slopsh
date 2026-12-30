@@ -505,7 +505,8 @@ printf '%s\n' "kernel $version" src/[a-m]*.c
 - **Multiline input:** a command continues onto the next physical line when a
   quote is still open, a line ends with a backslash (the backslash-newline pair
   is removed, outside single quotes), a line ends with `|`, `&&` or `||`, or a
-  `$(` is still open. Newlines inside quotes are kept. On a terminal the
+  `$(`, `${` or `$((` is still open. This holds in every word, also in those of
+  `case` and `for`. Newlines inside quotes are kept. On a terminal the
   continuation prompt is `> `. If the input ends inside a command, the shell
   reports the error (for an unclosed quote or `$(`, at its opening position) and
   exits with status 2. A syntax error discards the whole command, all its lines;
@@ -855,7 +856,7 @@ reason.
 | 2.9.4 | `case` with `\|`, an optional `(` and quoted patterns | `test_case` |
 | 2.9.4 | `if`/`elif`/`else`, `while`, `until` with their statuses; `break n`, `continue n` | `test_if_elif_else`, `test_while_until_break_continue`, `test_while_break_status` |
 | 2.9.5 | Functions: positional parameters set and restored, `return [n]`, recursion, redefinition while running | `test_functions`, `test_function_definitions_and_scope`, `test_local_and_return` |
-| 2.10 | Compound commands, pipelines and lists span lines; the shell asks for more input | `test_multiline_input`, `test_compound_commands_span_lines_and_prompt`, `test_continuation_prompt_on_a_pty` |
+| 2.10 | Compound commands, pipelines and lists span lines; the shell asks for more input | `test_multiline_input`, `test_compound_commands_span_lines_and_prompt`, `test_words_of_case_and_for_span_lines`, `test_continuation_prompt_on_a_pty` |
 | 2.11 | A trap runs after the foreground command; `wait` is interrupted by a trapped signal; traps are reset (ignored signals kept) in subshells and commands | `test_trap_runs_between_commands`, `test_wait_is_interrupted_by_a_trapped_signal`, `test_trap_ignore_reset_and_listing`, `test_trap_exit` |
 | 2.11 | An interactive shell ignores SIGTERM and SIGQUIT; with job control, SIGINT and SIGTSTP reach only the foreground job | `test_interactive_shell_ignores_sigterm_and_sigquit`, `test_interactive_ctrl_c`, `test_interactive_job_control`, *console* |
 | 2.12 | Subshells, pipeline stages and `$(...)` cannot change the shell's variables or directory | `test_subshells_and_groups`, `test_pipeline_streams_and_status` |

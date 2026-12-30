@@ -1656,6 +1656,43 @@ case g/*.c in g/a.c) printf no;; g/\\*.c) printf ' literal';; esac""",
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
 
+    def test_words_of_case_and_for_span_lines(self):
+        for text, output in (
+                # An open quote or expansion in the word of `case`.
+                ('case "a\nb" in a*) printf ok ;; esac', b"ok"),
+                ("case 'a\nb' in a*) printf ok ;; esac", b"ok"),
+                ('case $(printf a\nprintf b) in ab) printf ok ;; esac', b"ok"),
+                ('case ${x:-a\nb} in a*) printf ok ;; esac', b"ok"),
+                ('case $((1 +\n1)) in 2) printf ok ;; esac', b"ok"),
+                ('case x in "a\nb"|x) printf ok ;; esac', b"ok"),
+                # A backslash at the end of the line, wherever a word or reserved word may follow.
+                ("case \\\nx in x) printf ok ;; esac", b"ok"),
+                ("case\\\n x in x) printf ok ;; esac", b"ok"),
+                ("case x \\\nin x) printf ok ;; esac", b"ok"),
+                ("case x in\\\n x) printf ok ;; esac", b"ok"),
+                ("case x in \\\nx) printf ok ;; esac", b"ok"),
+                ("case x in a \\\n| x \\\n) printf ok ;; esac", b"ok"),
+                ("case x in x) printf o;; esac \\\n&& printf k", b"ok"),
+                ("for \\\ni in o k; do printf $i; done", b"ok"),
+                ("for i \\\nin o k; do printf $i; done", b"ok"),
+                ("for i in o \\\nk; do printf $i; done", b"ok"),
+                ("for i in o k; \\\ndo printf $i; done", b"ok"),
+                ("for i in o k; do\\\n printf $i; done", b"ok"),
+                ("if :; then :; fi \\\n; printf ok", b"ok"),
+                ("{ printf ok; } \\\n| cat", b"ok"),
+                ("f() \\\n{ printf ok; }; f", b"ok"),
+                ("f( \\\n) { printf ok; }; f", b"ok")):
+            with self.subTest(text=text):
+                self.command(text, output=output)
+        for text, diagnostic in (
+                ('case "a\nb', b"-c:1:6: unclosed quote"),
+                ("case x \\", b"expected 'in'"),
+                ("case ; in", b"expected a word after 'case'"),
+                ("for 'a\nb' in c; do :; done", b"invalid variable name after 'for'"),
+                ("case x \\\nof x) :;; esac", b"expected 'in'")):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=diagnostic)
+
     def test_functions(self):
         self.command("""show() {
   printf '%s|%s|%s|%s\\n' "$0" "$#" "$1" "$2"

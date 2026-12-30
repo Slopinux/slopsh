@@ -26,6 +26,7 @@ void *sh_p_scratch(struct sh_parser *parser, size_t size, const char *where);
 const char *sh_p_gap(const char *cursor);
 const char *sh_p_linebreaks(struct sh_parser *parser, const char *cursor);
 const char *sh_p_keyword(const char *cursor, const char *keyword);
+const char *sh_p_missing(struct sh_parser *parser, const char *cursor, const char *message);
 int sh_p_command_end(char c);
 int sh_p_list_end(const char *cursor);
 const char *sh_p_list(struct sh_parser *parser, const char *cursor,
