@@ -8,6 +8,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   `/bin/sh`, malformed inputs, prompt recovery using a PTY, concurrent text pipes,
   ordered fd redirections and descriptor exhaustion during pipeline setup. PTY
   coverage also includes mid-line and multiline editing, terminal mode restoration,
+  pasted text and random keys compared with the screen of a small terminal model,
   history recall, incremental search, persistent history permissions and eviction,
   command/path completion and the `TERM=dumb` fallback (D-040), along with syntax
   highlighting, explicit history-suggestion acceptance and editor configuration

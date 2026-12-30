@@ -76,6 +76,46 @@ def visible(data):
     return ANSI_SEQUENCE.sub(b"", data)
 
 
+def screen(data, columns=80):
+    """The lines that a terminal shows after `data`, without the blanks at their ends. It knows
+    what slopsh writes: a line that is full wraps when the next character comes."""
+    lines, row, column = [[]], 0, 0
+    text = data.decode()
+    while text:
+        found = re.match(r"\x1b\[([0-9;]*)([A-Za-z])", text)
+        if found:
+            number, final = int(found[1]) if found[1].isdigit() else 0, found[2]
+            if final == "G":
+                column = min(max(number, 1), columns) - 1
+            elif final == "K" and not number:
+                del lines[row][column:]
+            elif final == "H" and not number:
+                row = column = 0
+            elif final == "J" and number == 2:
+                lines = [[] for _ in lines]
+            elif final != "m":
+                raise AssertionError(f"unexpected sequence {found[0]!r}")
+            text = text[found.end():]
+            continue
+        character, text = text[0], text[1:]
+        if character == "\r":
+            column = 0
+        elif character == "\n":
+            row += 1
+        elif character >= " ":
+            if column == columns:
+                row, column = row + 1, 0
+        elif character != "\a":
+            raise AssertionError(f"unexpected character {character!r}")
+        while row >= len(lines):
+            lines.append([])
+        if character >= " ":
+            lines[row] += " " * (column + 1 - len(lines[row]))
+            lines[row][column] = character
+            column += 1
+    return ["".join(line).rstrip() for line in lines]
+
+
 class Terminal:
     """slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
 
@@ -439,6 +479,16 @@ remove) printf 'alpha\nalpine\nzeta\n' ;;
 esac
 """
 
+    def test_editor_completes_whole_letters(self):
+        self.make_files("u", "xé", "xè", "ya字", "ya孖", "zé", "zéa")
+        (self.work / "u" / os.fsdecode(b"v\xc3")).touch()      # not UTF-8
+        (self.work / "u" / "vé").touch()
+        session = self.editor_terminal()
+        for typed, output in ((b"u/x\tq", b"u/xq"), (b"u/y\tq", b"u/yaq"), (b"u/v\tq", b"u/vq"),
+                              (b"u/z\ta", "u/zéa".encode()), ("u/xé\t".encode(), "u/xé".encode())):
+            with self.subTest(typed=typed):
+                self.assertIn(b"\r\n[" + output + b"]", session.run(b"printf '[%s]' " + typed))
+
     def hook_terminal(self, shell=SHELL, **variables):
         helper = self.work / "spam"
         helper.write_text(self.HOOK_HELPER % self.work)
@@ -680,6 +730,49 @@ esac
         self.assertIn(b"\r\n<ok>\r\n", result)
         self.assertNotIn(b"NUL byte", result)
 
+    def test_editor_ignores_function_keys(self):
+        # F1 to F5 of the Linux console, F1 to F4 of xterm, F5 and Shift-F5 of both.
+        keys = [b"\x1b[[" + letter for letter in (b"A", b"B", b"C", b"D", b"E")]
+        keys += [b"\x1bOP", b"\x1bOS", b"\x1b[15~", b"\x1b[15;2~"]
+        session = self.editor_terminal()
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIn(b"\r\n[ab]", session.run(b"printf '[%s]' a" + key + b"b"))
+        # What follows the two brackets is a key only if it can be one.
+        self.assertIn(b"\r\n[a]", session.run(b"printf '[%s]' a\x1b[["))
+        self.assertIn(b"\r\n[ba]", session.run(b"printf '[%s]' a\x1b[[\x1b[Db"))
+
+    def test_editor_deletes_the_word_before_the_cursor(self):
+        session = self.editor_terminal()
+        for typed, output in (
+                (b"printf '[%s]' a bc\x17d", b"[a][d]"), (b"printf '[%s]' a bc  \t\x17d", b"[a][d]"),
+                (b"printf '[%s]' a bcd\x1b[D\x17", b"[a][d]"), (b"x\x17\x17printf '[%s]' a", b"[a]"),
+                ("printf '[%s]' a zażółć/ł\x17d".encode(), b"[a][d]"),
+                # A quoted word with a blank is two words here, as in the line of a terminal.
+                (b"printf '[%s]' 'a bc\x17d'", b"[a d]"),
+                # The line before this one stays.
+                (b"printf '[%s]' 'a\nbc\x17\x17d'", b"[a\r\nd]")):
+            with self.subTest(typed=typed):
+                self.assertIn(b"\r\n" + output, session.run(typed))
+
+    def test_editor_clears_the_screen(self):
+        session = self.editor_terminal(columns=40)
+        session.run(b"printf 'rubbish\\n\\033[41m'")
+        session.send(b"printf '[%s]' ab\x1b[D\x0c")
+        shown = session.read_until(b"\x1b[2J")
+        self.assertTrue(shown.endswith(b"\x1b[0m\x1b[H\x1b[2J"), shown)
+        # The line is still there, with the cursor where it was.
+        shown = session.run(b"c", marker=b"[acb]\n\rslopsh$ ")
+        self.assertEqual(screen(b"\x1b[H\x1b[2J" + shown, 40), ["slopsh$ printf '[%s]' acb", "[acb]",
+                                                                "slopsh$"])
+        # So it is at the second line of a command, and while a search is open.
+        session.run(b"printf '[%s]' 'a", marker=b"> ")
+        self.assertIn(b"\r\n[a\r\nbc]", session.run(b"b\x0cc'"))
+        session.send(b"\x12acb\x0c")
+        session.read_until(b"\x1b[2J")
+        self.assertIn(b"search: acb", visible(session.read_until(b"acb")))
+        self.assertIn(b"\r\n[acb]", session.run(b"\n", marker=b"]\n\rslopsh$ "))
+
     def test_editor_accepts_only_the_visible_suggestion(self):
         # 30 columns: 21 cells after the prompt, 16 for the draft and 5 for the
         # preview, so only "abcde" of the history suffix is on the screen.
@@ -695,12 +788,92 @@ esac
         self.assertIn(b"\r\n<abcdefghijklmnopqrstuvwxyz>\r\n",
                       session.run(b"\x1b[C" * 6))
 
+    def test_editor_draws_pasted_text_once(self):
+        # All of it is in the terminal's input at once. Suggestions, quotes and letters of two
+        # bytes would each need a new drawing of the line; so does a line that is too long.
+        lines = [f": 'ż{i}' >o{i % 7}" for i in range(180)]
+        text = "".join(line + "\n" for line in lines).encode()
+        self.assertLess(len(text), 4000)               # the input of a terminal holds 4095 bytes
+        session = self.editor_terminal(columns=60)
+        session.send(text)
+        shown = session.read_until(b"179'\x1b[0m \x1b[36m>\x1b[0mo4\r\nslopsh$ ")
+        self.assertEqual(screen(b"slopsh$ " + shown, 60), [f"slopsh$ {line}" for line in lines] +
+                         ["slopsh$"])
+        self.assertLess(len(shown), 5 * len(text))
+        session.send(b"printf %s " + b"x" * 3000)
+        shown = session.read_until(b"x" * 40)
+        shown += session.read_prompt()
+        self.assertEqual(screen(b"slopsh$ " + shown, 60)[-1], "slopsh$ " + "x" * 51)
+        self.assertLess(len(shown), 6000)
+        self.assertIn(b"\r\n3000", session.run(b" | wc -c"))
+
+    def test_editor_only_writes_what_is_typed_at_the_end(self):
+        def typed(text):
+            """What the editor writes for each key, when it waits for the next one."""
+            written = b""
+            for key in text:
+                session.send(bytes([key]))
+                written += session.read_prompt()
+            return written
+
+        session = self.editor_terminal(columns=60)
+        session.read_prompt()
+        self.assertEqual(typed(b"printf a"), b"printf a")
+        self.assertEqual(typed(b" '#b' |"), b" \x1b[33m'\x1b[0m\x1b[33m#\x1b[0m\x1b[33mb\x1b[0m"
+                         b"\x1b[33m'\x1b[0m \x1b[36m|\x1b[0m")
+        session.run(b" cat")
+        # The rest of a suggestion stays on the screen, and goes when it no longer fits.
+        self.assertIn(b"\x1b[2mrintf a '#b' | cat\x1b[0m", typed(b"p"))
+        self.assertEqual(typed(b"rin"), b"rin")
+        self.assertEqual(typed(b"x"), b"\x1b[Kx")
+        self.assertEqual(typed(b"\x15"), b"\r\x1b[9G\x1b[K")
+        # Enter removes a suggestion, and what was typed is in one piece before the newline.
+        typed(b"pri")
+        self.assertTrue(session.run(b"").startswith(b"\r\x1b[9G\x1b[Kpri\r\n"))
+
+    def test_editor_screen_after_random_keys(self):
+        random_keys = random.Random(11)
+        columns = 60
+        for right in (b"", b'prompt_right = "{status}"\nprompt_status = always\n'):
+            config = self.work / ".slopsh.conf"
+            config.write_bytes(b"prompt_colors = off\n" + right)
+            config.chmod(0o600)
+            (self.work / ".slopsh_history").unlink(missing_ok=True)
+            session = self.editor_terminal(columns=columns, HOME=str(self.work))
+            history = [": abc abd", ": abd 'x'", ": abd", ": b"]
+            for line in history:
+                session.run(line.encode())
+            shown, text, cursor = b"slopsh$ " + session.read_prompt(), "", 0
+            for step in range(200):
+                for _ in range(random_keys.choice((1, 1, 1, 2, 5))):
+                    key = random_keys.choice([*": aabbcdx'", "\x7f", "\x7f", "\x1b[D", "\x05", "\x17"]
+                                             if len(text) < 25 else ["\x15"])
+                    session.send(key.encode())
+                    if key == "\x7f":
+                        text, cursor = text[:max(cursor - 1, 0)] + text[cursor:], max(cursor - 1, 0)
+                    elif key == "\x1b[D":
+                        cursor = max(cursor - 1, 0)
+                    elif key == "\x05":
+                        cursor = len(text)
+                    elif key in "\x15\x17":
+                        kept = "" if key == "\x15" else re.sub(r"[^ ]* *$", "", text[:cursor])
+                        text, cursor = kept + text[cursor:], len(kept)
+                    else:
+                        text, cursor = text[:cursor] + key + text[cursor:], cursor + 1
+                shown += session.read_prompt()
+                suggested = next((line for line in reversed(history) if text.strip() and
+                                  cursor == len(text) and line.startswith(text) and line != text), text)
+                row = "slopsh$ " + suggested
+                self.assertEqual(screen(shown, columns)[-1],
+                                 row.ljust(columns - 1) + "0" if right else row.rstrip(),
+                                 (step, text, cursor, shown[-300:]))
+
     def test_editor_displays_and_edits_utf8_letters(self):
         session = self.editor_terminal()
         word = "żółw".encode()
         # Two Lefts cross "w" and "ł"; Backspace deletes the two-byte "ó".
-        result = session.run(b"printf '<%s>\\n' " + word + b"\x1b[D\x1b[D\x7f")
-        self.assertIn("żółw".encode(), result)
+        session.send(b"printf '<%s>\\n' " + word)
+        result = session.read_until(word) + session.run(b"\x1b[D\x1b[D\x7f")
         self.assertNotIn(b"\\xc5", result)
         self.assertIn("\r\n<żłw>\r\n".encode(), result)
         # Delete removes a whole letter too.
@@ -967,6 +1140,40 @@ esac
                 self.assertIn(b"tiny", output)
                 self.assertNotIn(b"\x1b[", output)
 
+    def test_editor_returns_after_a_narrow_window(self):
+        def resize(columns):
+            fcntl.ioctl(session.primary, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", 24, columns, 0, 0))
+
+        def run(line):
+            session.send(line + b"\n")
+            return session.read_prompt()
+
+        session = self.editor_terminal(columns=80)
+        run(b"printf '[%s]' first")
+        resize(3)
+        run(b":")                              # the prompt before this line had the editor
+        self.assertNotIn(b"\x1b", run(b"printf '[%s]' narrow"))
+        resize(80)
+        run(b":")
+        self.assertIn(b"\r\n[first]", run(b"printf '[%s]' fir\x1b[C"))
+        self.assertIn(b"\r\n[first]", run(b"\x1b[A"))
+        # A window that gets narrow between two lines of a command does not end the shell.
+        run(b"printf '[%s]' 'a")
+        resize(3)
+        run(b"b")
+        shown = run(b"c'")
+        self.assertIn(b"\r\n[a\r\nb\r\nc]", shown)
+        self.assertNotIn(b"\x1b", shown)
+        resize(80)
+        run(b":")
+        self.assertIn(b"\r\n[first]", run(b"printf '[%s]' fir\x1b[C"))
+        # Nor does an error in such a command lose its place.
+        run(b":; printf '[%s]' 'a")
+        resize(3)
+        run(b"b")
+        self.assertIn(b"stdin:14:4: unexpected ')'", run(b"c' )"))
+
     def test_prompt_quoted_escapes(self):
         mark = "#" if os.geteuid() == 0 else "$"
         session = self.prompt_terminal('prompt = "a\\\\b \\"q\\" {mark} "\n')
@@ -1035,6 +1242,43 @@ esac
                     result = session.read_prompt()
                     self.assertIn(b"\r\n<abZc" + b"x" * (columns + 10) + b">\r\n", result)
 
+    def test_prompt_starts_in_the_first_column(self):
+        for variables in ({"TERM": "xterm"}, {"TERM": "dumb"}):
+            for columns in (0, 20):
+                with self.subTest(variables=variables, columns=columns):
+                    session = Terminal(self, dict(self.env, **variables), self.work, columns)
+                    self.addCleanup(session.close)
+                    width = columns or 80
+                    shown = session.read_until(b"slopsh$ ")
+                    self.assertEqual(shown[-10:], b"slopsh$ ")
+                    for command, output in ((b"printf abc", ["abc"]), (b"printf a", ["a"]),
+                                            (b"printf 'a\\n'", ["a"]), (b":", []),
+                                            (b"printf 'a\\n\\nb'", ["a", "", "b"]),
+                                            (b"printf %020d 1", ["0" * 19 + "1"]),
+                                            (b"printf %021d 1", ["0" * 20 + "1"] if width > 21
+                                             else ["0" * 20, "1"])):
+                        shown += session.run(command)
+                        end = screen(shown, width)
+                        self.assertEqual(end[-1], "slopsh$")
+                        self.assertEqual(end[len(end) - 1 - len(output):-1], output, shown)
+                    # The line that is typed next does not touch the output.
+                    session.run(b"printf abc")
+                    shown = session.run(b"printf x | wc -c")
+                    self.assertNotIn("abc", " ".join(screen(shown, width)))
+        # An ordinary prompt has no additional byte.
+        session = self.editor_terminal()
+        self.assertTrue(session.run(b"printf 'a\\n'").endswith(b"\r\na\r\nslopsh$ "))
+        self.assertTrue(session.run(b":").endswith(b"\r\nslopsh$ "))
+        self.assertTrue(session.run(b"printf abc").endswith(b"\r\nabc\n\rslopsh$ "))
+        # Ctrl-C in a builtin leaves ^C on the line; so may a job report follow such output.
+        session.send(b": >started; read x\n")
+        self.wait_for((self.work / "started").exists, "the line before `read`")
+        self.wait_for(lambda: asleep(session.child.pid), "`read` to block")
+        session.send(b"\x03")
+        self.assertTrue(session.read_until(b"slopsh$ ").endswith(b"^C\n\rslopsh$ "))
+        session.run(b": & printf '%s abc' $!; wait")
+        self.assertNotIn(b"abc[", session.run(b""))
+
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
         env = dict(self.env, TERM="dumb", HOME=str(self.work))
         terminal = Terminal(self, env, self.work)
@@ -1099,6 +1343,36 @@ printf '<%s>' "${alias}" """)
         self.command("exit 256", status=2, diagnostic=b"usage: exit")
         self.command('""', status=127, diagnostic=b"empty command name")
         self.command(":", output=b"")
+
+    def test_command_not_found_and_not_startable(self):
+        (self.work / "bad-script").write_text("#!/nonexistent\n")
+        (self.work / "bad-script").chmod(0o700)
+        (self.work / "closed").touch(mode=0o600)
+        (self.work / "dangling").symlink_to("nowhere")
+        for text, status, message in (
+                # In no directory of PATH.
+                ("nosuch", 127, b"nosuch: command not found"),
+                ("nosuch | cat", 0, b"nosuch: command not found"),
+                ("dangling", 127, b"dangling: command not found"),
+                ("exec nosuch", 127, b"nosuch: command not found"),
+                ("command nosuch", 127, b"nosuch: command not found"),
+                ("PATH=; nosuch", 127, b"nosuch: command not found"),
+                ("PATH=/nonexistent:printf nosuch", 127, b"nosuch: command not found"),
+                # A path name says what is wrong with it.
+                ("./nosuch", 127, b"./nosuch: No such file or directory"),
+                ("printf/x", 127, b"printf/x: Not a directory"),
+                # The file is there, but cannot be started.
+                ("closed", 126, b"closed: Permission denied"),
+                ("bad-script", 126, b"bad-script: No such file or directory"),
+                ("./bad-script", 126, b"./bad-script: No such file or directory")):
+            with self.subTest(text=text):
+                result = self.run_shell("-c", text)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (status, b"", b"slopsh: " + message + b"\n"))
+        # A file that cannot be started does not end the search.
+        (self.work / "first").mkdir()
+        (self.work / "bad-script").rename(self.work / "first" / "printf")
+        self.command('PATH="first:$PATH"; printf ok', output=b"ok")
 
     def test_logout_builtin(self):
         self.command("logout 17", status=17)
@@ -1656,6 +1930,43 @@ case g/*.c in g/a.c) printf no;; g/\\*.c) printf ' literal';; esac""",
             with self.subTest(text=text):
                 self.command(text, status=2, output=b"", diagnostic=b"slopsh: -c:")
 
+    def test_words_of_case_and_for_span_lines(self):
+        for text, output in (
+                # An open quote or expansion in the word of `case`.
+                ('case "a\nb" in a*) printf ok ;; esac', b"ok"),
+                ("case 'a\nb' in a*) printf ok ;; esac", b"ok"),
+                ('case $(printf a\nprintf b) in ab) printf ok ;; esac', b"ok"),
+                ('case ${x:-a\nb} in a*) printf ok ;; esac', b"ok"),
+                ('case $((1 +\n1)) in 2) printf ok ;; esac', b"ok"),
+                ('case x in "a\nb"|x) printf ok ;; esac', b"ok"),
+                # A backslash at the end of the line, wherever a word or reserved word may follow.
+                ("case \\\nx in x) printf ok ;; esac", b"ok"),
+                ("case\\\n x in x) printf ok ;; esac", b"ok"),
+                ("case x \\\nin x) printf ok ;; esac", b"ok"),
+                ("case x in\\\n x) printf ok ;; esac", b"ok"),
+                ("case x in \\\nx) printf ok ;; esac", b"ok"),
+                ("case x in a \\\n| x \\\n) printf ok ;; esac", b"ok"),
+                ("case x in x) printf o;; esac \\\n&& printf k", b"ok"),
+                ("for \\\ni in o k; do printf $i; done", b"ok"),
+                ("for i \\\nin o k; do printf $i; done", b"ok"),
+                ("for i in o \\\nk; do printf $i; done", b"ok"),
+                ("for i in o k; \\\ndo printf $i; done", b"ok"),
+                ("for i in o k; do\\\n printf $i; done", b"ok"),
+                ("if :; then :; fi \\\n; printf ok", b"ok"),
+                ("{ printf ok; } \\\n| cat", b"ok"),
+                ("f() \\\n{ printf ok; }; f", b"ok"),
+                ("f( \\\n) { printf ok; }; f", b"ok")):
+            with self.subTest(text=text):
+                self.command(text, output=output)
+        for text, diagnostic in (
+                ('case "a\nb', b"-c:1:6: unclosed quote"),
+                ("case x \\", b"expected 'in'"),
+                ("case ; in", b"expected a word after 'case'"),
+                ("for 'a\nb' in c; do :; done", b"invalid variable name after 'for'"),
+                ("case x \\\nof x) :;; esac", b"expected 'in'")):
+            with self.subTest(text=text):
+                self.command(text, status=2, output=b"", diagnostic=diagnostic)
+
     def test_functions(self):
         self.command("""show() {
   printf '%s|%s|%s|%s\\n' "$0" "$#" "$1" "$2"
@@ -1710,6 +2021,36 @@ printf '%s %s|' "$?" "$x"
         self.command("! cat missing 2>/dev/null; printf %s \"$?\"; ! :; printf %s \"$?\"; "
                      "! printf a | cat missing 2>/dev/null; printf %s \"$?\"", output=b"010")
         self.command("! ! :", status=2, diagnostic=b"slopsh: -c:")
+
+    def test_negation_keeps_the_status_of_an_ending_shell(self):
+        # `!` is applied to a pipeline that has a status. `exit`, an error that ends the shell
+        # and `return` end more than the pipeline, with a status of their own (XCU 2.8.1, 2.15).
+        for text, status, output, diagnostic in (
+                ("! exit 3", 3, b"", None),
+                ("! exit 0", 0, b"", None),
+                ("! { exit 4; }", 4, b"", None),
+                ("! eval 'exit 5'", 5, b"", None),
+                ("! ! exit 6", 2, b"", b"reserved word is not supported"),
+                ("die() { printf dying; exit 1; }; if ! die; then printf handled; fi; printf no",
+                 1, b"dying", None),
+                ("ok() { exit 0; }; while ! ok; do printf no; done; printf no", 0, b"", None),
+                ("set -u; ! : $x; printf no", 1, b"", b"x: parameter not set"),
+                ("! : ${x:?gone}; printf no", 1, b"", b"x: gone"),
+                ("! : $((1/0)); printf no", 1, b"", b"division by zero"),
+                ("readonly a=1; ! a=2; printf no", 1, b"", b"a: readonly variable"),
+                ("! : </missing; printf no", 1, b"", b"/missing"),
+                ("! eval 'if'; printf no", 2, b"", b"eval: "),
+                ("trap 'printf %s $?' EXIT; ! exit 3", 3, b"3", None),
+                ("trap 'printf %s $?' EXIT; ! : ${x:?gone}", 1, b"1", b"x: gone"),
+                ("f() { ! return 3; printf no; }; f; printf %s $?", 0, b"3", None),
+                # Nothing ends here, so the status is inverted as always.
+                ("! ( exit 3 ); printf %s $?", 0, b"0", None),
+                ("! exit 3 | exit 0; printf %s $?", 0, b"1", None),
+                ("! x=$(exit 3); printf %s $?", 0, b"0", None),
+                ("f() { return 3; }; ! f; printf %s $?", 0, b"0", None),
+                ("while :; do ! break; done; printf %s $?", 0, b"1", None)):
+            with self.subTest(text=text):
+                self.command(text, status=status, output=output, diagnostic=diagnostic)
 
     def test_cd(self):
         sub = self.make_files("g", "sub/") / "sub"
@@ -2480,6 +2821,25 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
                      output=b"[a][**][a][*]")
         self.command('cd g; printf "[%s]" "$@"*', "sh", "a", output=b"[a1][a2]")
 
+    def test_all_positional_parameters_with_a_default(self):
+        # The value of "$@" stays a list of fields when the operator gives the value.
+        for word, args, output in (
+                ('"${@:-x}"', ("a b", "c"), b"[a b][c]"), ('"${@-x}"', ("a b", "c"), b"[a b][c]"),
+                ('"${@:=x}"', ("a b", "c"), b"[a b][c]"), ('"${@:?x}"', ("a b", "c"), b"[a b][c]"),
+                ('${@:-x}', ("a b", "c"), b"[a b][c]"), ('${*:-x}', ("a b", "c"), b"[a b][c]"),
+                ('"${*:-x}"', ("a b", "c"), b"[a b c]"), ('"${*-x}"', ("a b", "c"), b"[a b c]"),
+                ('"<${@:-x}>"', ("a b", "c"), b"[<a b][c>]"),
+                ('"${@:-x}"', ("a b", ""), b"[a b][]"), ('"${@-x}"', ("",), b"[]"),
+                ('"${@:-x}"', ("",), b"[x]"), ('"${@:-x}"', (), b"[x]"), ('"${@-}"', (), b"[]"),
+                ('"${@:-x}"', ("*",), b"[*]"), ('"${@:-x}"', ("*", "?"), b"[*][?]"),
+                ('"${1+"$@"}"', ("a b", "c"), b"[a b][c]"), ('"${@+"$@"}"', ("a b", "c"), b"[a b][c]"),
+                ('"${nothing:-"$@"}"', ("a b", "c"), b"[a b][c]")):
+            with self.subTest(word=word, args=args):
+                self.command(f'for f in {word}; do printf "[%s]" "$f"; done', "n", *args,
+                             output=output)
+        # One string is needed here, so they are joined.
+        self.command('x="${@:-x}"; printf "[%s]" "$x"', "n", "a b", "c", output=b"[a b c]")
+
     def test_all_positional_parameters_errors(self):
         for text, message in (("printf %s ${@x}", b"expected '}' after parameter"),
                               ("printf %s ${-x}", b"expected '}' after parameter")):
@@ -2510,8 +2870,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # stays as written.
         self.make_files("g", "a1")
         self.command('x="a b"; y="*"; cd g; printf "[%s]" ~ $x $y', output=b"[~][a b][*]")
-        # PPID, LINENO, IFS and PS1 are not set by the shell.
-        self.command('printf "[%s]" "$PPID" "$LINENO" "$IFS" "$PS1"', output=b"[][][][]")
+        # PPID, LINENO, PS1, PS2 and ENV are ordinary names that the shell does not set.
+        self.command('printf "[%s]" "$PPID" "$LINENO" "$PS1" "$PS2" "$ENV"; PS1=x; printf "$PS1"',
+                     output=b"[][][][][]x")
         # A usage error in a special builtin other than exit does not end the script.
         self.command("export bad-name=1; printf ' after %s' $?", output=b" after 2",
                      diagnostic=b"invalid variable name")
@@ -2543,7 +2904,7 @@ x=1 :; printf '%s|' "$x"; env | slopbox grep -c 'x='; :""",
         # background commands get them too.
         self.command("""PATH=/nonexistent printf a; printf '%s|' "$?"
 x=1 env | slopbox grep 'x='; x=2 env >bg & wait; slopbox grep 'x=' bg""",
-                     output=b"127|x=1\nx=2\n", diagnostic=b"printf: No such file or directory")
+                     output=b"127|x=1\nx=2\n", diagnostic=b"printf: command not found")
         # They are expanded after the redirections.
         (self.work / "input").write_bytes(b"from-file")
         self.command("""x=$(cat) env <input | slopbox grep 'x='""", output=b"x=from-file\n")
@@ -2622,8 +2983,8 @@ printf b >&3; printf '|%s|' "$?"; exec >out; printf c; exec >&2 2>/dev/null; cat
 
     def test_exec_errors(self):
         (self.work / "plain").write_bytes(b"#!/nonexistent\n")
-        for text, status, message in (("exec nosuch", 127, b"nosuch: No such file"),
-                                      ("f() { :; }; exec f", 127, b"f: No such file"),
+        for text, status, message in (("exec nosuch", 127, b"nosuch: command not found"),
+                                      ("f() { :; }; exec f", 127, b"f: command not found"),
                                       ("exec ./plain", 126, b"./plain: Permission denied"),
                                       ("exec <missing", 1, b"redirect fd 0 (missing)"),
                                       ("exec <missing printf no", 1, b"redirect fd 0")):
@@ -2670,7 +3031,7 @@ command : <missing; printf '%s|' "$?" """,
         self.command("command -V nosuch; printf '%s' \"$?\"", output=b"1",
                      diagnostic=b"slopsh: command: nosuch: not found")
         self.command("command nosuch; printf '%s' \"$?\"", output=b"127",
-                     diagnostic=b"nosuch: No such file or directory")
+                     diagnostic=b"nosuch: command not found")
         for text in ("command -x printf", "command -v", "command -V -- "):
             with self.subTest(text=text):
                 self.command(f"{text}; printf '%s' \"$?\"", output=b"2",
@@ -2680,7 +3041,7 @@ command : <missing; printf '%s|' "$?" """,
 
     def test_interactive_exec_failure_and_readonly_keep_the_shell(self):
         session = self.terminal()
-        self.assertIn(b"nosuch: No such file", session.run(b"exec nosuch"))
+        self.assertIn(b"nosuch: command not found", session.run(b"exec nosuch"))
         self.assertIn(b"x: readonly variable", session.run(b"readonly x=1; x=2 printf no"))
         self.assertIn(b"127|", session.run(b"exec nosuch 2>/dev/null; printf '%s|' $?"))
         # Signals are still handled by the shell: Ctrl-C cancels the typed line.
@@ -3279,6 +3640,71 @@ printf '[%s]' "$i" "$j"; read k; printf '[%s|%s]' "$?" "$k"; read l; printf '[%s
         self.command("""printf 'from file\\n' >in; read -r v <in; printf '[%s]' "$v"
 f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                      data=b"typed\n", output=b"[from file][typed][unset]")
+
+    def test_read_with_an_empty_ifs_keeps_the_line(self):
+        data = b"  indented\t \n\tb  c \n\n \\ d\\\n"
+        whole = b"[  indented\t ][\tb  c ][][ \\ d\\]"
+        for prefix in ("IFS=", "IFS=''", 'IFS=""', "e=; IFS=$e", "IFS= command", "x=1 IFS=",
+                       "IFS= command -p -p", "IFS= command -pp", "IFS= command -pp --",
+                       "IFS= command -- command -p", "read() { :; }; IFS= command"):
+            with self.subTest(prefix=prefix):
+                self.command(f"while {prefix} read -r l; do printf '[%s]' \"$l\"; done; "
+                             "printf '%s' \"${x-unset}\"", data=data, output=whole + b"unset")
+        # Only that one `read`, and no other command, is changed by it.
+        self.command("IFS= read a b; printf '[%s][%s]' \"$a\" \"$b\"; read c; printf '[%s]' \"$c\"",
+                     data=b" a\\ b \n  c  \n", output=b"[ a b ][][c]")
+        for failing in ("IFS= read a <missing", "IFS= x=$(printf 'a\\000b') read a"):
+            self.command(f"{failing}; read c; printf '[%s]' \"$c\"", data=b"  c  \n",
+                         output=b"[c]", diagnostic=b"slopsh: ")
+        self.command("IFS= read -x a; read c; printf '[%s]' \"$c\"", data=b"  c  \n",
+                     output=b"[c]", diagnostic=b"usage: read")
+        # An IFS from the environment means nothing, as POSIX says, and is not passed on.
+        result = self.run_shell("-c", "read c; printf '[%s]' \"$c\"; env", data=b" c \n",
+                                env=dict(self.env, IFS=""))
+        self.assertEqual((result.stdout, result.stderr),
+                         (b"[c]PATH=" + str(self.work).encode() + b"\nINHERITED=parent\n", b""))
+
+    def test_other_uses_of_ifs_are_errors(self):
+        message = b"IFS: not supported"
+        # Those that end a script: assignments and expansions, as for a readonly variable.
+        for text in ("IFS=,", "IFS=", "IFS=: read a", "IFS=, printf no", "IFS= printf no",
+                     "IFS=, command read a", "for IFS in a; do printf no; done", 'old="$IFS"',
+                     "printf no ${IFS}", "printf no ${IFS+set}", "printf no ${IFS:-x}",
+                     ": ${IFS:=x}", "printf no ${#IFS}", "printf no $((IFS))", ": $((IFS = 1))",
+                     "read() { :; }; IFS= read a", "IFS= command -v read",
+                     # A program's own redirections and assignments, which its process expands.
+                     "x=$IFS env", "x=$((IFS)) env", "env <$IFS", "env >\"$IFS\"", "command env <$IFS",
+                     "x=$((IFS=1)) env", "x=$((IFS+=1)) env", "x=$((a = IFS = 1)) env", "env <$((IFS=1))",
+                     "env <<END\n${IFS}\nEND\n:"):
+            with self.subTest(text=text):
+                result = self.command(f"{text}; printf after", data=b"v\n", status=1, output=b"",
+                                      diagnostic=message)
+                self.assertEqual(result.stderr.count(b"\n"), 1, result)
+        # Those of a builtin, which fails.
+        for text, status in (("export IFS", b"1"), ("export IFS=x", b"1"), ("unset IFS", b"1"),
+                             ("readonly IFS", b"1"), ("readonly IFS=x", b"1"), ("read IFS", b"2"),
+                             ("getopts a IFS", b"2"), ("f() { local IFS=x; }; f", b"1"),
+                             ("f() { local IFS; }; f", b"1")):
+            with self.subTest(text=text):
+                result = self.command(f"{text}; printf %s $?", data=b"v\n", output=status,
+                                      diagnostic=message)
+                self.assertEqual(result.stderr.count(b"\n"), 1, result)
+        # The EXIT trap sees that status, a caller can tell it from a program's own 1, and a subshell
+        # ends alone.
+        for text in ("x=$IFS env", "x=$((IFS=1)) env", "env <$((IFS=1))"):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf \"trap %s\" $?' EXIT; {text}; printf after", status=1,
+                             output=b"trap 1", diagnostic=message)
+        self.command("x=1 cat missing 2>f; printf 'after %s' $?", output=b"after 1")
+        self.command("(x=$IFS env; printf no); printf 'after %s' $?", output=b"after 1",
+                     diagnostic=message)
+        self.command('x=one; y=${x:-$IFS} env >"${x:-$IFS}"; printf ok', output=b"ok")
+        # A use that does not run, and names that only begin like it, do no harm.
+        self.command("x=$((0 && (IFS=1))) env >f; y=$((1 ? IFSX=2 : (IFS=1))) env >f; printf ok", output=b"ok")
+        self.command("if false; then IFS=,; fi; IFSX=1; printf %s $IFSX", output=b"1")
+        session = self.terminal()
+        self.assertIn(message, session.run(b"IFS=,"))
+        self.assertIn(b"[ v]", session.run(b"printf ' v\\n' | { IFS= read x; printf \"[$x]\"; }"))
 
     def test_read_errors(self):
         for text, message in (("read", b"usage: read"), ("read -x a", b"usage: read"),

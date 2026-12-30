@@ -46,6 +46,8 @@ int sh_xp_positionals(struct expansion *expansion, int separate);
 /* An expansion error: reported, and a non-interactive shell exits (XCU 2.8.1). */
 int sh_xp_fail(struct expansion *expansion);
 int sh_xp_unset(struct expansion *expansion, const char *name, size_t length);
+/* 0, or for IFS an expansion error (slopsh-002). */
+int sh_xp_ifs(struct expansion *expansion, const char *name, size_t length);
 /* $NAME into the current word (a `set -u` error if unset). */
 int sh_xp_append_value(struct expansion *expansion, const char *name, size_t length);
 

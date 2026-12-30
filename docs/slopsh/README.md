@@ -33,18 +33,26 @@ other than `dumb`. With `TERM=dumb` or `TERM` unset, slopsh uses the existing
 terminal line discipline and emits no editor escapes. Scripts and pipe input do
 not use the editor, load history or read its configuration.
 
+The prompt begins in the first column. If the output of a command does not end with
+a newline, slopsh starts a new line before the prompt, also with `TERM=dumb`, so
+`printf abc` shows `abc` and the prompt below it (slopsh-003).
+
 | Key | Action |
 |---|---|
 | Left / Right, Ctrl-B / Ctrl-F | Move one character; at a line boundary, cross to the adjacent line. Right or Ctrl-F at the end of the draft accepts the visible part of a suggestion. |
 | Home / End, Ctrl-A / Ctrl-E | Move to the start / end of the current physical line. |
 | Backspace / Delete, Ctrl-D | Delete the character before / at the cursor. Ctrl-D on an empty prompt signals EOF. |
 | Ctrl-U / Ctrl-K | Delete to the start / end of the current physical line. |
+| Ctrl-W | Delete the word before the cursor, up to a blank or the start of the line. |
+| Ctrl-L | Clear the screen and show the prompt and the draft again at the top. |
 | Up / Down | Move between physical lines; at the top / bottom, recall older / newer history. |
 | Ctrl-P / Ctrl-N | Recall older / newer history directly. Down past the newest entry restores the draft and cursor. |
 | Ctrl-R | Search history backwards by substring as you type. Repeat Ctrl-R for an older match; Enter copies the match into the editor; Ctrl-G or Escape cancels the search. |
 | Tab | Complete at the end of a word. Ctrl-V then Tab inserts a literal tab. |
 | Enter | Submit the whole buffer. If the parser needs more input, it appends a newline and opens the `> ` prompt. |
 | Ctrl-C | Discard the whole draft and return to the prompt with status 130. |
+
+Function keys and other unfamiliar key sequences do nothing.
 
 Use Up or Left at `> ` to revise an earlier line before the command runs. The
 editor displays the current physical line in a horizontally scrolling row; an
@@ -54,8 +62,9 @@ signs), and movement and deletion step over them whole (D-044).
 Every other byte that is not printable ASCII, including tabs, combining marks,
 wide characters, zero-width and bidirectional controls, C1 controls and
 malformed or overlong UTF-8 and soft hyphens, is shown as `\xNN` and edited one
-byte at a time. If another key interrupts a partial sequence, its bytes are
-shown before that key takes effect. A NUL keystroke (Ctrl-Space, Ctrl-@) rings
+byte at a time. A partial sequence is shown when the next key does not continue
+it. While more input is already waiting, as after a paste, nothing is drawn: the
+row is drawn when all of it has been read, or on Enter. A NUL keystroke (Ctrl-Space, Ctrl-@) rings
 the bell and inserts nothing. Limits are 16 KiB per physical line and 64 KiB
 per command. An oversized submission is discarded. `set -v` prints the edited
 command when it is submitted in full.
@@ -63,7 +72,7 @@ command when it is submitted in full.
 Tab searches executable regular files on `PATH` in simple command positions
 (including after `|`), and files or directories for arguments, redirections
 and explicit paths. A unique match can add a space or a directory slash;
-multiple matches extend only to their common prefix. If there is no extension,
+multiple matches extend only to their common prefix, in whole letters. If there is no extension,
 the editor rings the bell. Literal and backslash-escaped prefixes are supported;
 there is no completion inside quotes, expansions or here-documents. Hidden
 names are offered only after a leading dot. Inserted shell metacharacters are
@@ -193,7 +202,8 @@ cells and leaving the last column unused to avoid wrapping. Long directory
 paths keep their tail within that budget; literal text is cut at a whole glyph.
 The editor uses at most 240 columns. If even the minimum editing row cannot
 fit (or the terminal shrinks between prompt building and editor entry), it
-uses the plain line reader instead of issuing cursor moves outside the row. The prompt
+uses the plain line reader for the rest of that command instead of issuing cursor moves
+outside the row. The next command has the editor again if the window is wide enough. The prompt
 is rebuilt once per command into fixed buffers, without starting a process or
 allocating memory; the user name is resolved once at startup, the directory once
 per prompt, and `clock_gettime` is called twice around an executed command. The
@@ -259,7 +269,10 @@ exit "$?"
   fall back to another interpreter on `ENOEXEC`.
 - A child exit code is a normal result. slopsh reports `128 + signal` for a child
   terminated by a signal, 127 for a command it could not find, and 126 for a
-  command it could not execute. Failure to expand words or use a system API
+  command it could not execute. A name without `/` that is in no directory of `PATH`
+  gives `slopsh: NAME: command not found`. Otherwise the message is the reason of the
+  kernel, such as `Permission denied`; a script whose interpreter is missing gives
+  `No such file or directory` and 126. Failure to expand words or use a system API
   returns 1; syntax and usage errors return 2. A nonzero command result does not
   terminate a script. A syntax error stops a script and discards the offending
   command; interactively it returns to the prompt. EOF returns the last status (0
@@ -335,6 +348,8 @@ fi
   pattern characters written unquoted in the script act: in `case $x in $p)`
   the value of `$p` is matched literally. Status: the item's, or 0 if none matched.
 - **`! pipeline`** inverts the status: 0 becomes 1 and anything else becomes 0.
+  If the pipeline ends the shell (`exit`, or an error that stops a script) or the
+  function (`return`), the status stays as it is: `! exit 3` ends the shell with 3.
 - **`( list )`** runs `list` in a forked copy of the shell. Variable changes,
   `cd`, `exit` and function definitions stay inside it. **`{ list; }`** groups
   commands in the shell itself.
@@ -503,7 +518,8 @@ printf '%s\n' "kernel $version" src/[a-m]*.c
 - **Multiline input:** a command continues onto the next physical line when a
   quote is still open, a line ends with a backslash (the backslash-newline pair
   is removed, outside single quotes), a line ends with `|`, `&&` or `||`, or a
-  `$(` is still open. Newlines inside quotes are kept. On a terminal the
+  `$(`, `${` or `$((` is still open. This holds in every word, also in those of
+  `case` and `for`. Newlines inside quotes are kept. On a terminal the
   continuation prompt is `> `. If the input ends inside a command, the shell
   reports the error (for an unclosed quote or `$(`, at its opening position) and
   exits with status 2. A syntax error discards the whole command, all its lines;
@@ -712,7 +728,8 @@ cd ~/src; ls ~admin
   with status 1, at the prompt the command fails. **`${NAME:+word}`/`${NAME+word}`**
   give `word` if the parameter is set (and not empty, with `:`), else nothing.
   `NAME` may be a variable, a positional parameter (`${10:-x}`) or a special one
-  (`${@:-none}`, `${?:-}`). `word` is expanded only when it is used; it may hold
+  (`${@:-none}`, `${?:-}`). The value of `"${@:-none}"` is one argument for each
+  positional parameter, like `"$@"`. `word` is expanded only when it is used; it may hold
   blanks, quotes, `$...`, `$(...)` and newlines, and ends at the matching
   unquoted `}` (`\}` and `"}"` are literal). `${...}` words nest at most 100
   deep (more is a syntax error, "expansions nested too deeply"). Inside double quotes and
@@ -773,6 +790,7 @@ Stage 5 #13, sixth part (D-033, D-039).
 
 ```sh
 while read -r name size rest; do printf '%s is %s\n' "$name" "$size"; done <list
+while IFS= read -r line; do printf '%s\n' "$line"; done <file    # each line unchanged
 umask 027
 while getopts vo: option; do
     case $option in v) verbose=1 ;; o) output=$OPTARG ;; ?) exit 2 ;; esac
@@ -784,7 +802,9 @@ shift $((OPTIND - 1))
   `DELIM`, a newline by default; `-d ''` stops at NUL) and assigns it. The line is
   split at spaces, tabs and newlines (slopsh has no `IFS`, D-027): each `NAME` but
   the last gets one field; the last gets the rest of the line, with its own blanks
-  kept and trailing blanks removed; extra `NAME`s become empty. Without `-r`, a
+  kept and trailing blanks removed; extra `NAME`s become empty. **`IFS= read`** (an
+  empty value for this one command) does not split: the first `NAME` gets the whole
+  line with all its blanks. Without `-r`, a
   backslash protects the next byte (`a\ b` is one field; with `-d :`, `\:` is a
   plain `:`) and a backslash-newline is removed, joining the lines, also with `-d`.
   NUL bytes are dropped, escaped or not. Status 0; 1 at end of
@@ -826,7 +846,7 @@ reason.
 | 2.3 | `#` starts a comment only at the start of a word; `;` and other operators end words | `test_comment_and_semicolon_boundaries` |
 | 2.4 | Reserved words are recognised only unquoted and in command position | `test_reserved_words_only_unquoted_in_command_position`, `test_if_elif_else` |
 | 2.5.1 | Positional parameters `$1`…; `${10}` for ten and above; `$10` is `$1` then `0` | `test_positional_and_special_parameters` |
-| 2.5.2 | `$@` gives one field per parameter (none when there are none), `"$*"` one field | `test_all_positional_parameters` |
+| 2.5.2 | `$@` gives one field per parameter (none when there are none), also as the value of `"${@:-w}"`; `"$*"` one field | `test_all_positional_parameters`, `test_all_positional_parameters_with_a_default` |
 | 2.5.2 | `$#`, `$?`, `$$`, `$0` (unchanged in functions), `$!` (empty before the first `&`) | `test_positional_and_special_parameters`, `test_functions`, `test_background_lists_and_last_pid` |
 | 2.5.3 | `PATH` search (empty component is the current directory), `HOME`, `PWD`, `OLDPWD` | `test_local_path_and_empty_path_component`, `test_cd` |
 | 2.6.1 | Tilde expansion at a word's start and after `=`/`:` in assignments: `HOME`, `/etc/passwd`, quoted prefixes kept | `test_tilde_expansion` |
@@ -841,11 +861,11 @@ reason.
 | 2.7.4 | Here-documents `<<` and `<<-` (tabs removed); a quoted delimiter disables expansion; several per line in order | `test_here_documents`, `test_here_document_errors` |
 | 2.8.1 | A syntax error runs nothing of that command; a redirection error on a special builtin ends a non-interactive shell; an interactive shell continues | `test_syntax_error_prevents_execution_of_that_line`, `test_bad_redirection_on_special_builtin_stops_noninteractive_input`, `test_prompt_and_recovery_on_a_pty` |
 | 2.8.1 | A variable assignment error (assigning a readonly variable) runs nothing of that command and ends a non-interactive shell; an interactive shell continues | `test_prefix_assignment_errors`, `test_readonly_errors`, `test_interactive_exec_failure_and_readonly_keep_the_shell` |
-| 2.8.2 | Exit status 127 for a command not found, 126 for one not executable (the `PATH` search continues past `EACCES`), 128 + n for a command ended by signal n | `test_statuses`, `test_path_search_continues_after_eacces`, `test_wait_reports_signal_status` |
+| 2.8.2 | Exit status 127 for a command not found, 126 for one not executable (the `PATH` search continues past `EACCES`), 128 + n for a command ended by signal n | `test_statuses`, `test_command_not_found_and_not_startable`, `test_path_search_continues_after_eacces`, `test_wait_reports_signal_status` |
 | 2.9.1 | Command search: special builtins, then functions, then regular builtins, then `PATH` | `test_functions`, `test_function_definitions_and_scope`, `test_path_search_continues_after_eacces` |
 | 2.9.1 | Assignments are not exported unless `export`ed; exported variables reach commands | `test_assignment_order_and_environment` |
 | 2.9.1 | Prefix assignments are expanded in order after the other words and the redirections; a program gets them in its environment only, a regular builtin only while it runs, a special builtin keeps them in the shell; with no command name they apply to the shell | `test_prefix_assignments`, `test_command` |
-| 2.9.2 | A pipeline's status is its last command's; `!` negates it; stages run concurrently in subshells | `test_pipeline_streams_and_status`, `test_negation` |
+| 2.9.2 | A pipeline's status is its last command's; `!` negates it; stages run concurrently in subshells | `test_pipeline_streams_and_status`, `test_negation`, `test_negation_keeps_the_status_of_an_ending_shell` |
 | 2.9.3 | `&&` and `\|\|` have equal precedence, left to right; `;` and newline run in sequence | `test_and_or_lists` |
 | 2.9.3 | `&` runs an and-or list asynchronously with status 0; without job control it ignores SIGINT/SIGQUIT and reads `/dev/null` | `test_background_lists_and_last_pid`, `test_background_without_job_control` |
 | 2.9.4 | `( list )` in a subshell, `{ list; }` in the current shell | `test_subshells_and_groups` |
@@ -853,7 +873,7 @@ reason.
 | 2.9.4 | `case` with `\|`, an optional `(` and quoted patterns | `test_case` |
 | 2.9.4 | `if`/`elif`/`else`, `while`, `until` with their statuses; `break n`, `continue n` | `test_if_elif_else`, `test_while_until_break_continue`, `test_while_break_status` |
 | 2.9.5 | Functions: positional parameters set and restored, `return [n]`, recursion, redefinition while running | `test_functions`, `test_function_definitions_and_scope`, `test_local_and_return` |
-| 2.10 | Compound commands, pipelines and lists span lines; the shell asks for more input | `test_multiline_input`, `test_compound_commands_span_lines_and_prompt`, `test_continuation_prompt_on_a_pty` |
+| 2.10 | Compound commands, pipelines and lists span lines; the shell asks for more input | `test_multiline_input`, `test_compound_commands_span_lines_and_prompt`, `test_words_of_case_and_for_span_lines`, `test_continuation_prompt_on_a_pty` |
 | 2.11 | A trap runs after the foreground command; `wait` is interrupted by a trapped signal; traps are reset (ignored signals kept) in subshells and commands | `test_trap_runs_between_commands`, `test_wait_is_interrupted_by_a_trapped_signal`, `test_trap_ignore_reset_and_listing`, `test_trap_exit` |
 | 2.11 | An interactive shell ignores SIGTERM and SIGQUIT; with job control, SIGINT and SIGTSTP reach only the foreground job | `test_interactive_shell_ignores_sigterm_and_sigquit`, `test_interactive_ctrl_c`, `test_interactive_job_control`, *console* |
 | 2.12 | Subshells, pipeline stages and `$(...)` cannot change the shell's variables or directory | `test_subshells_and_groups`, `test_pipeline_streams_and_status` |
@@ -874,14 +894,19 @@ reason.
 | 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
 | XCU utilities | `cd` (`-`, `HOME`, `OLDPWD`), `test`/`[` (argument-count rules), `true`, `false`, `wait`, `jobs`, `fg`, `bg` and job IDs | `test_cd`, `test_test_argument_counts`, `test_test_strings_and_integers`, `test_test_files`, `test_true_and_false`, `test_wait_errors`, `test_jobs_without_job_control`, `test_interactive_job_control` |
 | XCU utilities | `command` (skips functions, removes special builtin properties, `-p`, `-v`, `-V`) | `test_command`, `test_command_errors` |
-| XCU utilities | `read` (`-r`, `-d`, backslash escapes and continuation, the last name takes the rest), `umask` (octal, symbolic, `-S`), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) | `test_read`, `test_read_errors`, `test_umask`, `test_umask_errors`, `test_getopts`, `test_getopts_errors` |
+| XCU utilities | `read` (`-r`, `-d`, backslash escapes and continuation, the last name takes the rest, `IFS= read`), `umask` (octal, symbolic, `-S`), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) | `test_read`, `test_read_with_an_empty_ifs_keeps_the_line`, `test_read_errors`, `test_umask`, `test_umask_errors`, `test_getopts`, `test_getopts_errors` |
 | — | All of the above together, run through a `#!/bin/slopsh -eu` line on the booted system | `test_posix_script`, *QEMU self-test* (`slopinit-selftest`) |
 
 ### Deviations from POSIX
 
 Each is checked by `test_documented_deviations` unless another test is named.
 
-- **No field splitting and no `IFS`** (D-027): `$x` and `$(cmd)` are one argument
+- **No field splitting and no `IFS`** (D-027, slopsh-002): `IFS= read` keeps the
+  blanks of a line; every other use of the name `IFS`, such as `IFS=,`, `unset IFS`
+  or `"$IFS"`, is an error that says so. An assignment or expansion ends a script
+  with status 1; a builtin such as `export` or `unset` fails. An `IFS` in the
+  environment is ignored and not passed on. `test_other_uses_of_ifs_are_errors`.
+  `$x` and `$(cmd)` are one argument
   each, even when empty; `"$*"` joins with a space. Likewise unquoted `$@` and `$*`
   keep empty parameters as empty arguments, where POSIX deletes them
   (`test_all_positional_parameters`). Splitting is a common source of bugs, and
@@ -893,10 +918,12 @@ Each is checked by `test_documented_deviations` unless another test is named.
   backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
   the utilities usually built in, such as `alias`, `kill`, `type`, `pwd` and
   `echo` (slopbox provides `echo`, `kill`, `pwd` and `printf` as programs); the
-  variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`; the invocation options
-  `-i` and `-s`. Each gives a syntax error or "not found" (127) rather than doing
-  something else. `PS1`/`PS2` stay unsupported; the prompt is configured in
-  `~/.slopsh.conf` instead (D-101).
+  invocation options `-i` and `-s`. Each gives a syntax error or "not found" (127)
+  rather than doing something else.
+- **The names `PPID`, `LINENO`, `PS1`, `PS2` and `ENV` mean nothing to slopsh.** They
+  are ordinary variables: empty until the script or the environment gives them a
+  value, and then without an effect. The prompt is configured in `~/.slopsh.conf`
+  instead (D-101).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -923,8 +950,9 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `++`, `--` (optional in XCU) and the comma operator are not supported; `$((`
   always starts arithmetic. `test_arithmetic_errors`,
   `test_arithmetic_in_other_contexts`.
-- **`read` without `IFS`** (D-039): fields are split at spaces, tabs and newlines
-  only; no `-p`, `-s`, `-n` or `-t` options. `test_read`.
+- **`read`** (D-039, slopsh-002): fields are split at spaces, tabs and newlines,
+  or not at all with `IFS= read`; no `-p`, `-s`, `-n` or `-t` options. `test_read`,
+  `test_read_with_an_empty_ifs_keeps_the_line`.
 - **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
   no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as

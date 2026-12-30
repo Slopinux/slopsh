@@ -32,19 +32,13 @@ static const char *expected(const char *keyword)
     return "syntax error";
 }
 
-/* Input ending where more is required is incomplete: the caller may read on. */
-static const char *missing(struct sh_parser *parser, const char *cursor, const char *message)
-{
-    return sh_p_fail(parser, cursor, message, *cursor == '\0');
-}
-
 static const char *expect(struct sh_parser *parser, const char *cursor, const char *keyword)
 {
     const char *end = strcmp(keyword, ")") == 0
         ? (*cursor == ')' ? cursor + 1 : NULL)
         : sh_p_keyword(cursor, keyword);
     if (end == NULL)
-        return missing(parser, cursor, expected(keyword));
+        return sh_p_missing(parser, cursor, expected(keyword));
     return sh_p_gap(end);
 }
 
@@ -54,7 +48,7 @@ static const char *body(struct sh_parser *parser, const char *cursor,
 {
     cursor = sh_p_list(parser, cursor, list);
     if (cursor != NULL && *list == NULL)
-        return missing(parser, cursor, "expected command");
+        return sh_p_missing(parser, cursor, "expected command");
     return cursor;
 }
 
@@ -115,9 +109,12 @@ static const char *scan_for(struct sh_parser *parser, const char *cursor,
 
     cursor = sh_p_gap(cursor);
     if (*cursor == '\0')
-        return missing(parser, cursor, "expected a variable name after 'for'");
-    if (sh_word_end(*cursor) || sh_scan_word(&cursor, &words[count], parser->error) < 0 ||
-        words[0].name_length != 0)
+        return sh_p_missing(parser, cursor, "expected a variable name after 'for'");
+    if (sh_word_end(*cursor))
+        return sh_p_fail(parser, cursor, "expected a variable name after 'for'", 0);
+    if (sh_scan_word(&cursor, &words[count], parser->error) < 0)
+        return NULL;
+    if (words[0].name_length != 0)
         return sh_p_fail(parser, cursor, "expected a variable name after 'for'", 0);
     for (size_t i = 0; i < words[0].length; i++) {
         char c = words[0].text[i];
@@ -141,7 +138,7 @@ static const char *scan_for(struct sh_parser *parser, const char *cursor,
             cursor = sh_p_gap(cursor);
         }
         if (*cursor != ';' && *cursor != '\n')
-            return missing(parser, cursor, "expected ';' or newline before 'do'");
+            return sh_p_missing(parser, cursor, "expected ';' or newline before 'do'");
     }
     if (*cursor == ';' && cursor[1] != ';')
         cursor++;
@@ -179,7 +176,7 @@ static const char *scan_patterns_into(struct sh_parser *parser, const char *curs
         if (item->pattern_count == SH_WORDS_MAX)
             return sh_p_fail(parser, cursor, "too many words and redirections", 0);
         if (*cursor == '\0')
-            return missing(parser, cursor, "expected a case pattern");
+            return sh_p_missing(parser, cursor, "expected a case pattern");
         if (sh_word_end(*cursor))
             return sh_p_fail(parser, cursor, "expected a case pattern", 0);
         if (sh_scan_word(&cursor, &patterns[item->pattern_count++], parser->error) < 0)
@@ -221,9 +218,11 @@ static const char *parse_case(struct sh_parser *parser, const char *cursor,
         return NULL;
     cursor = sh_p_gap(cursor);
     if (*cursor == '\0')
-        return missing(parser, cursor, "expected a word after 'case'");
-    if (sh_word_end(*cursor) || sh_scan_word(&cursor, command->words, parser->error) < 0)
+        return sh_p_missing(parser, cursor, "expected a word after 'case'");
+    if (sh_word_end(*cursor))
         return sh_p_fail(parser, cursor, "expected a word after 'case'", 0);
+    if (sh_scan_word(&cursor, command->words, parser->error) < 0)
+        return NULL;
     command->word_count = 1;
     cursor = sh_p_linebreaks(parser, cursor);
     if (cursor == NULL || (cursor = expect(parser, cursor, "in")) == NULL)
@@ -237,7 +236,7 @@ static const char *parse_case(struct sh_parser *parser, const char *cursor,
         if (end != NULL)
             return sh_p_gap(end);
         if (*cursor == '\0')
-            return missing(parser, cursor, "expected 'esac'");
+            return sh_p_missing(parser, cursor, "expected 'esac'");
 
         struct sh_case_item *item = sh_p_alloc(parser, sizeof *item, cursor);
         if (item == NULL || (cursor = scan_patterns(parser, cursor, item)) == NULL)
@@ -255,7 +254,7 @@ static const char *parse_case(struct sh_parser *parser, const char *cursor,
         end = sh_p_keyword(cursor, "esac");
         if (end != NULL)
             return sh_p_gap(end);
-        return missing(parser, cursor, "expected ';;' or 'esac'");
+        return sh_p_missing(parser, cursor, "expected ';;' or 'esac'");
     }
 }
 
@@ -333,17 +332,17 @@ const char *sh_p_function(struct sh_parser *parser, const char *cursor,
     command->word_count = 1;
     cursor = sh_p_gap(cursor + 1);     /* past '(' */
     if (*cursor != ')')
-        return missing(parser, cursor, "expected ')' in function definition");
+        return sh_p_missing(parser, cursor, "expected ')' in function definition");
     cursor = sh_p_linebreaks(parser, cursor + 1);
     if (cursor == NULL)
         return NULL;
     if (*cursor == '\0')
-        return missing(parser, cursor, "expected a function body");
+        return sh_p_missing(parser, cursor, "expected a function body");
     cursor = sh_p_compound(parser, cursor, &command->function_body);
     if (cursor == NULL)
         return NULL;
     if (command->function_body == NULL)
-        return sh_p_fail(parser, cursor, "a function body must be a compound command", 0);
+        return sh_p_missing(parser, cursor, "a function body must be a compound command");
     *out = command;
     return cursor;
 }

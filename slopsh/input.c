@@ -175,10 +175,11 @@ static void report_at(const struct sh_input *input, size_t first_line, const cha
  * `.` runs this again inside a command; the static buffers are safe because a
  * command is copied into its own source before it runs.
  */
-static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_editor *edit)
+static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_editor *editor)
 {
     static char plain_text[SH_INPUT_MAX + 1];
     static char line[SH_LINE_MAX + 1];
+    struct sh_editor *edit = editor;   /* NULL for a command read without the editor */
     char *text = edit == NULL ? plain_text : edit->text;
     int interactive = shell->interactive && input->top_level;
     unsigned ignored_eofs = 0;
@@ -189,8 +190,14 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
 
     for (size_t number = 1; !sh_unwinding(shell); number++) {
         struct sh_prompt prompt = {0};
-        if (interactive && used == 0)
+        if (used == 0 && editor != NULL) {
+            edit = editor;
+            text = edit->text;
+        }
+        if (interactive && used == 0) {
+            sh_terminal_new_line();
             (void)sh_jobs_notify(shell, NULL);
+        }
         if (edit != NULL && used == 0) {
             sh_prompt_build(&edit->config, shell, edit->user, &prompt);
             input->prompt = prompt.left;
@@ -203,12 +210,14 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
         if (edit != NULL) {
             result = sh_edit_read(edit, shell, input->prompt, input->prompt_right);
             if (result == LINE_NO_EDITOR) {
+                /* The window is too narrow now. Read the rest of this command without
+                 * the editor; the next one tries it again. */
+                memcpy(plain_text, text, used);
                 if (used != 0)
-                    result = LINE_IO_ERROR;
-                else {
-                    edit = NULL;
-                    text = plain_text;
-                }
+                    pending.where = plain_text + (pending.where - text);
+                sh_edit_reset(edit);
+                edit = NULL;
+                text = plain_text;
             }
         }
         if (result == LINE_NO_EDITOR) {

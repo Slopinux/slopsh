@@ -2,6 +2,7 @@
 #include "display.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <termios.h>
@@ -30,9 +31,12 @@ struct display {
     const char *right;                 /* optional right-hand prompt */
     size_t right_cells;
     unsigned columns;
-    size_t tail_room;                  /* cells left for appending to the visible last line */
+    size_t tail_room;                  /* cells from a cursor at the end of the draft on */
     const char *suggestion;            /* suffix shown on this row ... */
     size_t suggestion_length;          /* ... and how many of its bytes are visible */
+    /* What the screen lacks: this many characters typed at the end, or any other change. */
+    size_t typed;
+    int stale;
 };
 
 static size_t line_start(const char *text, size_t cursor)
@@ -147,6 +151,8 @@ static int draw(const struct sh_editor *edit, struct display *display,
     const char *suggestion = NULL;
     display->suggestion = NULL;
     display->suggestion_length = 0;
+    display->typed = 0;
+    display->stale = 0;
     if (search->active) {
         const char *name = search->match == edit->history.count ? "no match: " : "search: ";
         size_t length = strlen(name);
@@ -244,8 +250,52 @@ static int draw(const struct sh_editor *edit, struct display *display,
     if ((display->right != NULL || position != row.cells) &&
         fprintf(stderr, "\033[%zuG", prompt + position + 1) < 0)
         return -1;
-    display->tail_room = !search->active && edit->cursor == edit->length ? width - row.cells : 0;
+    display->tail_room = !search->active && edit->cursor == edit->length ? width - position : 0;
     return 0;
+}
+
+/* Shows the printable ASCII characters that were typed at the end of the draft, if
+ * nothing before them and nothing of a suggestion after them changes. Returns 0 if the
+ * line must be drawn instead, 1 when done and -1 on error. */
+static int draw_typed(const struct sh_editor *edit, struct display *display,
+                      int show_suggestion)
+{
+    size_t typed = display->typed;
+    unsigned char styles[ROW_BYTES] = {0};
+    if (edit->cursor != edit->length || typed > display->tail_room)
+        return 0;
+    const char *suggestion = show_suggestion ? history_suffix(edit) : NULL;
+    /* The keys were the first ones of the suggestion, and more of it is on the screen. */
+    int follows = suggestion != NULL && display->suggestion_length > typed &&
+        suggestion == display->suggestion + typed;
+    int clear = suggestion == NULL && display->suggestion != NULL;
+    if ((suggestion != NULL && !follows) || (clear && display->right != NULL))
+        return 0;
+    size_t start = edit->length - typed;
+    if (edit->config.highlight)
+        sh_edit_highlight(edit->text, start, edit->length, styles);
+    if ((clear && fputs("\033[K", stderr) == EOF) ||
+        paint(edit->text + start, styles, typed) < 0)
+        return -1;
+    display->typed = 0;
+    display->tail_room -= typed;
+    display->suggestion = suggestion;
+    display->suggestion_length = follows ? display->suggestion_length - typed : 0;
+    return 1;
+}
+
+/* Shows what the screen lacks. Without `show_suggestion`, one that is visible is removed. */
+static int refresh(const struct sh_editor *edit, struct display *display,
+                   const struct search *search, int show_suggestion)
+{
+    if (!display->stale && (show_suggestion || display->suggestion == NULL)) {
+        if (display->typed == 0)
+            return 0;
+        int done = draw_typed(edit, display, show_suggestion);
+        if (done != 0)
+            return done < 0 ? -1 : 0;
+    }
+    return draw(edit, display, search, show_suggestion);
 }
 
 static int set_mode(struct termios *saved)
@@ -415,6 +465,14 @@ static int decode(unsigned char byte, unsigned *escape, unsigned *parameter)
         *parameter = 0;
         return KEY_NONE;
     }
+    if (*escape == 2 && byte == '[' && *parameter == 0) {
+        *escape = 3;                   /* F1 to F5 on the Linux console: ESC [ [ A */
+        return KEY_NONE;
+    }
+    if (*escape == 3 && byte >= 0x20 && byte < 0x7f) {
+        *escape = 0;
+        return KEY_NONE;
+    }
     if (*escape == 2 && byte >= 0x20 && byte < 0x40) {
         *parameter = *parameter == 0 && byte >= '1' && byte <= '9' ? byte - '0' : 10;
         return KEY_NONE;
@@ -446,6 +504,16 @@ static int complete_at_cursor(struct sh_editor *edit, struct sh_state *shell)
                               after == '\0' || after == '\n');
     edit->text[edit->cursor] = after;
     return size == 0 ? -1 : insert(edit, addition, size);
+}
+
+/* Start of the word before the cursor and the blanks after it, on the cursor's line. */
+static size_t word_start(const char *text, size_t cursor)
+{
+    while (cursor != 0 && (text[cursor - 1] == ' ' || text[cursor - 1] == '\t'))
+        cursor--;
+    while (cursor != 0 && strchr(" \t\n", text[cursor - 1]) == NULL)
+        cursor--;
+    return cursor;
 }
 
 static int edit_key(struct sh_editor *edit, struct sh_state *shell, int key,
@@ -482,6 +550,9 @@ static int edit_key(struct sh_editor *edit, struct sh_state *shell, int key,
         break;
     case 21:
         erase(edit, line_start(edit->text, edit->cursor), edit->cursor);
+        break;
+    case 23:
+        erase(edit, word_start(edit->text, edit->cursor), edit->cursor);
         break;
     case 11:
         erase(edit, edit->cursor, line_end(edit->text, edit->cursor));
@@ -562,6 +633,12 @@ static int prompt_event(struct sh_state *shell, struct termios *saved, int *acti
     return 1;
 }
 
+static int input_waiting(void)
+{
+    struct pollfd event = {0, POLLIN, 0};
+    return poll(&event, 1, 0) > 0;
+}
+
 enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
                               const char *prompt, const char *right)
 {
@@ -577,7 +654,7 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
         return LINE_NO_EDITOR;
     int active = 1;
     int literal = 0;
-    int redraw_pending = 0;
+    int partial = 0;                   /* the last key is an unfinished UTF-8 letter */
     unsigned escape = 0, parameter = 0;
     struct search search = {0};
     struct display display = {
@@ -594,7 +671,6 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
     }
     display.tail_room = display.columns - prompt_length - 1 -
         (display.right != NULL ? display.right_cells + 1 : 0);
-    int fast_echo = !edit->config.highlight && !edit->config.suggestions;
 
     enum line_result result = LINE_IO_ERROR;
     if (fputs(prompt, stderr) == EOF)
@@ -606,6 +682,10 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
             goto done;
     }
     for (;;) {
+        /* Pasted text is drawn once, when all of it has been read (issue #11). */
+        if ((display.stale || display.typed != 0) && !partial && !input_waiting() &&
+            refresh(edit, &display, &search, 1) < 0)
+            break;
         if (sh_poll_prompt() == SH_PROMPT_SIGNAL) {
             int redraw = 0;
             int action = prompt_event(shell, &saved, &active, &display, &redraw);
@@ -614,11 +694,8 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
                     action == SH_INPUT_INTERRUPTED ? LINE_INTERRUPTED : LINE_IO_ERROR;
                 break;
             }
-            if (redraw) {
-                if (draw(edit, &display, &search, 1) < 0)
-                    break;
-                redraw_pending = 0;
-            }
+            if (redraw && draw(edit, &display, &search, 1) < 0)
+                break;
             continue;
         }
         unsigned char byte;
@@ -632,19 +709,22 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
         int key = decode(byte, &escape, &parameter);
         if (key == KEY_NONE)
             continue;
-        /* Finish a multi-byte keystroke without flashing partial escapes.
-         * If another key arrives instead, show the bytes already in the draft
-         * before echoing it, submitting, or consulting a visible suggestion. */
-        if (redraw_pending && (key < 0x80 || key > 0xbf)) {
-            if (draw(edit, &display, &search, 1) < 0)
-                break;
-            redraw_pending = 0;
-        }
+        /* Finish a multi-byte keystroke without flashing partial escapes. */
+        if (key < 0x80 || key > 0xbf)
+            partial = 0;
+        /* These use the visible suggestion, or may take a while. */
+        if ((key == KEY_RIGHT || key == 6 || key == '\t') &&
+            refresh(edit, &display, &search, 1) < 0)
+            break;
         int changed = 0;
-        if (search.active || key == 18) {
+        int appended = 0;
+        if (key == 12) {              /* Ctrl-L: a clean screen, in the default colours */
+            if (fputs("\033[0m\033[H\033[2J", stderr) == EOF || fputs(prompt, stderr) == EOF)
+                break;
+        } else if (search.active || key == 18) {
             changed = search_key(edit, &search, key);
         } else if (key == '\r' || key == '\n') {
-            if (display.suggestion != NULL && draw(edit, &display, &search, 0) < 0)
+            if (refresh(edit, &display, &search, 0) < 0)
                 break;
             result = finish(edit);
             if (fputc('\n', stderr) == EOF)
@@ -666,22 +746,19 @@ enum line_result sh_edit_read(struct sh_editor *edit, struct sh_state *shell,
              * cause the visible line to be rejected later either. */
             changed = key == 0 ? -1 : edit_key(edit, shell, key, &display);
             if (changed == 0 && key >= 0x80 && key <= 255 && utf8_pending(edit)) {
-                redraw_pending = 1;
+                display.stale = 1;
+                partial = 1;
                 continue;
             }
-            if (fast_echo && changed == 0 && key >= ' ' && key < 127 &&
-                display.tail_room != 0) {
-                if (fputc(key, stderr) == EOF)
-                    break;
-                display.tail_room--;
-                continue;
-            }
+            appended = changed == 0 && key >= ' ' && key < 127;
         }
         if (changed < 0 && fputc('\a', stderr) == EOF)
             break;
-        if (draw(edit, &display, &search, 1) < 0)
-            break;
-        redraw_pending = 0;
+        if (appended)
+            display.typed++;
+        else
+            display.stale = 1;
+        partial = 0;
     }
 done:
     if (active) {

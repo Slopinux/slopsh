@@ -769,6 +769,49 @@ decision file; the rules and the index of all decisions are in
   built by slopsh itself, so the first build on a system needs a slopsh that is already there;
   the images have one.
 
+## slopsh-002 — `IFS= read` keeps blanks; every other use of `IFS` is an error
+
+- **Date:** 2026-12-30 · **Status:** implemented; proposed for review (issue #8).
+- **Problem:** `IFS=` was accepted without an effect. So `IFS= read -r line`, the usual way to
+  read a file line by line, lost the blanks at both ends without a message, and a script with
+  `IFS=,` went on with wrong data.
+- **Choice:**
+  1. An empty `IFS` before the builtin `read` turns off the splitting of that one `read`. This is
+     what POSIX says of an empty `IFS`. No variable is set.
+  2. slopsh does not split words (D-027), so a script that uses `IFS` in another way cannot work.
+     Every such use is an error with one message, when it runs. The effect is that of a readonly
+     variable: an assignment ends a script, and `export`, `unset`, `local`, `readonly` and `read`
+     fail. `$IFS` ends a script too, because a script reads it only to restore it later. This
+     holds for the redirections, here-documents and prefix assignments of a program as well. Its
+     own process expands them and tells the shell through a pipe, so the status of a program is
+     never taken for this error. (An unset parameter with `set -u` still fails only that command
+     there, D-036.) Only a shell without a free descriptor cannot be told.
+  3. slopsh removes an `IFS` from its environment at the start. POSIX shells do not use such a
+     value either, and here an exported empty one would change every `read`.
+- **Alternatives:** an option of `read` would be known by nobody and by no other shell. Real field
+  splitting only for `read` (`IFS=: read a b`) is useful and possible later, but nothing asks for it
+  yet. An error before the script starts would also refuse scripts that never reach the line.
+- **Limits:** `unset IFS`, which is harmless in other shells, fails with status 1 here.
+
+## slopsh-003 — The kernel's column count puts the prompt on a line of its own
+
+- **Date:** 2026-12-30 · **Status:** implemented; proposed for review (issue #5).
+- **Problem:** the editor draws its line from the first column. After output without a newline
+  (`printf abc`) the prompt stood behind it, and the first key drew over both.
+- **Choice:** the shell does not know the column, but the kernel does: the line discipline counts
+  what any program writes to the terminal. With the output flag `ONOCR` (termios) it drops a
+  carriage return in the first column, and with `OCRNL` it makes a newline of any other. So before
+  each prompt slopsh writes a carriage return with both flags, then one with `ONOCR` alone, and
+  puts the modes back. After output that ends with a newline, no byte reaches the terminal. This
+  works for every width, an unknown one included, and for a dumb terminal.
+- **Alternatives:** asking the terminal (`ESC [ 6 n`) mixes its answer with what was typed ahead, and
+  a slow or dumb terminal may never answer. A marker and as many blanks as the terminal is
+  wide needs the right width, which a serial console does not report: with a wrong one it hides
+  the output or adds lines. It also adds a line of blanks to each prompt.
+- **Limits:** the kernel counts the characters of an escape sequence as if they were visible. A
+  program that ends with one after its last newline gets an empty line before the prompt. It does
+  not count the output of a program that turned `OPOST` off.
+
 ## Recorded in other files
 
 - D-137 (Stage 8 #12 part 6): slopsh's Tab asks `spam completion` for the

@@ -157,6 +157,15 @@ static int report(struct expansion *expansion, const char *name, size_t name_len
     return sh_xp_fail(expansion);
 }
 
+/* The parameter's own value. Those of $@ and $* stay separate where fields are wanted. */
+static int append_parameter(struct expansion *expansion, const char *name, const char *value,
+                            unsigned flags)
+{
+    if (*name == '@' || *name == '*')
+        return sh_xp_positionals(expansion, *name == '@' || !(flags & XP_INACTIVE));
+    return append_text(expansion, value, strlen(value));
+}
+
 static int evaluate(struct expansion *expansion, const char *name, size_t name_length,
                     int colon, enum operation operation, const char *word, unsigned flags)
 {
@@ -171,7 +180,7 @@ static int evaluate(struct expansion *expansion, const char *name, size_t name_l
 
     if (operation == OP_DEFAULT) {
         status = use_word ? expand_word(expansion, word, flags)
-                          : append_text(expansion, value, strlen(value));
+                          : append_parameter(expansion, name, value, flags);
     } else if (operation == OP_ALTERNATIVE) {
         status = use_word ? (expansion->other = 1, 0) : expand_word(expansion, word, flags);
     } else if (operation == OP_ERROR && use_word) {
@@ -202,7 +211,7 @@ static int evaluate(struct expansion *expansion, const char *name, size_t name_l
             free(variable);
         }
     } else if (operation == OP_ERROR || operation == OP_ASSIGN) {
-        status = append_text(expansion, value, strlen(value));
+        status = append_parameter(expansion, name, value, flags);
     } else if (!set && sh_option(SH_OPT_NOUNSET)) {
         status = sh_xp_unset(expansion, name, name_length);
     } else if (!set) {
@@ -271,7 +280,8 @@ int sh_xp_braced(const char **cursor, struct expansion *expansion,
         if (expansion == NULL)
             return 0;
         if (length)
-            return append_length(expansion, name, name_length);
+            return sh_xp_ifs(expansion, name, name_length) < 0 ? -1
+                : append_length(expansion, name, name_length);
         if (*name == '@' || *name == '*')
             return sh_xp_positionals(expansion, *name == '@' || !quoted);
         expansion->other = 1;
@@ -308,5 +318,7 @@ int sh_xp_braced(const char **cursor, struct expansion *expansion,
     *cursor = word_end + 1;
     if (expansion == NULL)
         return 0;
+    if (sh_xp_ifs(expansion, name, name_length) < 0)
+        return -1;
     return evaluate(expansion, name, name_length, colon, operation, word, flags);
 }
