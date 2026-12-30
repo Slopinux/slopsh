@@ -459,7 +459,10 @@ static int run_pipeline(struct sh_state *shell, const struct sh_pipeline *pipeli
     shell->redirect_failed = 0;
     int status = sh_execute_pipeline(shell, pipeline);
     shell->errexit_ignored -= (unsigned)exempt;
-    shell->status = pipeline->negated ? status == 0 : status;
+    /* `exit`, an error that ends the shell and `return` end more than this pipeline,
+     * with a status of their own: `!` leaves it (XCU 2.8.1, 2.15). */
+    int invert = pipeline->negated && !shell->exiting && !shell->returning;
+    shell->status = invert ? status == 0 : status;
     const struct sh_command *only = pipeline->first;
     /* A compound command's body was checked inside; a redirection of its own that
      * failed (the body did not run) counts like any failed command. */

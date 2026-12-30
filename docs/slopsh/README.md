@@ -335,6 +335,8 @@ fi
   pattern characters written unquoted in the script act: in `case $x in $p)`
   the value of `$p` is matched literally. Status: the item's, or 0 if none matched.
 - **`! pipeline`** inverts the status: 0 becomes 1 and anything else becomes 0.
+  If the pipeline ends the shell (`exit`, or an error that stops a script) or the
+  function (`return`), the status stays as it is: `! exit 3` ends the shell with 3.
 - **`( list )`** runs `list` in a forked copy of the shell. Variable changes,
   `cd`, `exit` and function definitions stay inside it. **`{ list; }`** groups
   commands in the shell itself.
@@ -845,7 +847,7 @@ reason.
 | 2.9.1 | Command search: special builtins, then functions, then regular builtins, then `PATH` | `test_functions`, `test_function_definitions_and_scope`, `test_path_search_continues_after_eacces` |
 | 2.9.1 | Assignments are not exported unless `export`ed; exported variables reach commands | `test_assignment_order_and_environment` |
 | 2.9.1 | Prefix assignments are expanded in order after the other words and the redirections; a program gets them in its environment only, a regular builtin only while it runs, a special builtin keeps them in the shell; with no command name they apply to the shell | `test_prefix_assignments`, `test_command` |
-| 2.9.2 | A pipeline's status is its last command's; `!` negates it; stages run concurrently in subshells | `test_pipeline_streams_and_status`, `test_negation` |
+| 2.9.2 | A pipeline's status is its last command's; `!` negates it; stages run concurrently in subshells | `test_pipeline_streams_and_status`, `test_negation`, `test_negation_keeps_the_status_of_an_ending_shell` |
 | 2.9.3 | `&&` and `\|\|` have equal precedence, left to right; `;` and newline run in sequence | `test_and_or_lists` |
 | 2.9.3 | `&` runs an and-or list asynchronously with status 0; without job control it ignores SIGINT/SIGQUIT and reads `/dev/null` | `test_background_lists_and_last_pid`, `test_background_without_job_control` |
 | 2.9.4 | `( list )` in a subshell, `{ list; }` in the current shell | `test_subshells_and_groups` |

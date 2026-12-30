@@ -1711,6 +1711,36 @@ printf '%s %s|' "$?" "$x"
                      "! printf a | cat missing 2>/dev/null; printf %s \"$?\"", output=b"010")
         self.command("! ! :", status=2, diagnostic=b"slopsh: -c:")
 
+    def test_negation_keeps_the_status_of_an_ending_shell(self):
+        # `!` is applied to a pipeline that has a status. `exit`, an error that ends the shell
+        # and `return` end more than the pipeline, with a status of their own (XCU 2.8.1, 2.15).
+        for text, status, output, diagnostic in (
+                ("! exit 3", 3, b"", None),
+                ("! exit 0", 0, b"", None),
+                ("! { exit 4; }", 4, b"", None),
+                ("! eval 'exit 5'", 5, b"", None),
+                ("! ! exit 6", 2, b"", b"reserved word is not supported"),
+                ("die() { printf dying; exit 1; }; if ! die; then printf handled; fi; printf no",
+                 1, b"dying", None),
+                ("ok() { exit 0; }; while ! ok; do printf no; done; printf no", 0, b"", None),
+                ("set -u; ! : $x; printf no", 1, b"", b"x: parameter not set"),
+                ("! : ${x:?gone}; printf no", 1, b"", b"x: gone"),
+                ("! : $((1/0)); printf no", 1, b"", b"division by zero"),
+                ("readonly a=1; ! a=2; printf no", 1, b"", b"a: readonly variable"),
+                ("! : </missing; printf no", 1, b"", b"/missing"),
+                ("! eval 'if'; printf no", 2, b"", b"eval: "),
+                ("trap 'printf %s $?' EXIT; ! exit 3", 3, b"3", None),
+                ("trap 'printf %s $?' EXIT; ! : ${x:?gone}", 1, b"1", b"x: gone"),
+                ("f() { ! return 3; printf no; }; f; printf %s $?", 0, b"3", None),
+                # Nothing ends here, so the status is inverted as always.
+                ("! ( exit 3 ); printf %s $?", 0, b"0", None),
+                ("! exit 3 | exit 0; printf %s $?", 0, b"1", None),
+                ("! x=$(exit 3); printf %s $?", 0, b"0", None),
+                ("f() { return 3; }; ! f; printf %s $?", 0, b"0", None),
+                ("while :; do ! break; done; printf %s $?", 0, b"1", None)):
+            with self.subTest(text=text):
+                self.command(text, status=status, output=output, diagnostic=diagnostic)
+
     def test_cd(self):
         sub = self.make_files("g", "sub/") / "sub"
         env = {**self.env, "HOME": str(sub), "PWD": str(self.work)}
