@@ -62,8 +62,9 @@ signs), and movement and deletion step over them whole (D-044).
 Every other byte that is not printable ASCII, including tabs, combining marks,
 wide characters, zero-width and bidirectional controls, C1 controls and
 malformed or overlong UTF-8 and soft hyphens, is shown as `\xNN` and edited one
-byte at a time. If another key interrupts a partial sequence, its bytes are
-shown before that key takes effect. A NUL keystroke (Ctrl-Space, Ctrl-@) rings
+byte at a time. A partial sequence is shown when the next key does not continue
+it. While more input is already waiting, as after a paste, nothing is drawn: the
+row is drawn when all of it has been read, or on Enter. A NUL keystroke (Ctrl-Space, Ctrl-@) rings
 the bell and inserts nothing. Limits are 16 KiB per physical line and 64 KiB
 per command. An oversized submission is discarded. `set -v` prints the edited
 command when it is submitted in full.

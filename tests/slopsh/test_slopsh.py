@@ -788,12 +788,92 @@ esac
         self.assertIn(b"\r\n<abcdefghijklmnopqrstuvwxyz>\r\n",
                       session.run(b"\x1b[C" * 6))
 
+    def test_editor_draws_pasted_text_once(self):
+        # All of it is in the terminal's input at once. Suggestions, quotes and letters of two
+        # bytes would each need a new drawing of the line; so does a line that is too long.
+        lines = [f": 'ż{i}' >o{i % 7}" for i in range(180)]
+        text = "".join(line + "\n" for line in lines).encode()
+        self.assertLess(len(text), 4000)               # the input of a terminal holds 4095 bytes
+        session = self.editor_terminal(columns=60)
+        session.send(text)
+        shown = session.read_until(b"179'\x1b[0m \x1b[36m>\x1b[0mo4\r\nslopsh$ ")
+        self.assertEqual(screen(b"slopsh$ " + shown, 60), [f"slopsh$ {line}" for line in lines] +
+                         ["slopsh$"])
+        self.assertLess(len(shown), 5 * len(text))
+        session.send(b"printf %s " + b"x" * 3000)
+        shown = session.read_until(b"x" * 40)
+        shown += session.read_prompt()
+        self.assertEqual(screen(b"slopsh$ " + shown, 60)[-1], "slopsh$ " + "x" * 51)
+        self.assertLess(len(shown), 6000)
+        self.assertIn(b"\r\n3000", session.run(b" | wc -c"))
+
+    def test_editor_only_writes_what_is_typed_at_the_end(self):
+        def typed(text):
+            """What the editor writes for each key, when it waits for the next one."""
+            written = b""
+            for key in text:
+                session.send(bytes([key]))
+                written += session.read_prompt()
+            return written
+
+        session = self.editor_terminal(columns=60)
+        session.read_prompt()
+        self.assertEqual(typed(b"printf a"), b"printf a")
+        self.assertEqual(typed(b" '#b' |"), b" \x1b[33m'\x1b[0m\x1b[33m#\x1b[0m\x1b[33mb\x1b[0m"
+                         b"\x1b[33m'\x1b[0m \x1b[36m|\x1b[0m")
+        session.run(b" cat")
+        # The rest of a suggestion stays on the screen, and goes when it no longer fits.
+        self.assertIn(b"\x1b[2mrintf a '#b' | cat\x1b[0m", typed(b"p"))
+        self.assertEqual(typed(b"rin"), b"rin")
+        self.assertEqual(typed(b"x"), b"\x1b[Kx")
+        self.assertEqual(typed(b"\x15"), b"\r\x1b[9G\x1b[K")
+        # Enter removes a suggestion, and what was typed is in one piece before the newline.
+        typed(b"pri")
+        self.assertTrue(session.run(b"").startswith(b"\r\x1b[9G\x1b[Kpri\r\n"))
+
+    def test_editor_screen_after_random_keys(self):
+        random_keys = random.Random(11)
+        columns = 60
+        for right in (b"", b'prompt_right = "{status}"\nprompt_status = always\n'):
+            config = self.work / ".slopsh.conf"
+            config.write_bytes(b"prompt_colors = off\n" + right)
+            config.chmod(0o600)
+            (self.work / ".slopsh_history").unlink(missing_ok=True)
+            session = self.editor_terminal(columns=columns, HOME=str(self.work))
+            history = [": abc abd", ": abd 'x'", ": abd", ": b"]
+            for line in history:
+                session.run(line.encode())
+            shown, text, cursor = b"slopsh$ " + session.read_prompt(), "", 0
+            for step in range(200):
+                for _ in range(random_keys.choice((1, 1, 1, 2, 5))):
+                    key = random_keys.choice([*": aabbcdx'", "\x7f", "\x7f", "\x1b[D", "\x05", "\x17"]
+                                             if len(text) < 25 else ["\x15"])
+                    session.send(key.encode())
+                    if key == "\x7f":
+                        text, cursor = text[:max(cursor - 1, 0)] + text[cursor:], max(cursor - 1, 0)
+                    elif key == "\x1b[D":
+                        cursor = max(cursor - 1, 0)
+                    elif key == "\x05":
+                        cursor = len(text)
+                    elif key in "\x15\x17":
+                        kept = "" if key == "\x15" else re.sub(r"[^ ]* *$", "", text[:cursor])
+                        text, cursor = kept + text[cursor:], len(kept)
+                    else:
+                        text, cursor = text[:cursor] + key + text[cursor:], cursor + 1
+                shown += session.read_prompt()
+                suggested = next((line for line in reversed(history) if text.strip() and
+                                  cursor == len(text) and line.startswith(text) and line != text), text)
+                row = "slopsh$ " + suggested
+                self.assertEqual(screen(shown, columns)[-1],
+                                 row.ljust(columns - 1) + "0" if right else row.rstrip(),
+                                 (step, text, cursor, shown[-300:]))
+
     def test_editor_displays_and_edits_utf8_letters(self):
         session = self.editor_terminal()
         word = "żółw".encode()
         # Two Lefts cross "w" and "ł"; Backspace deletes the two-byte "ó".
-        result = session.run(b"printf '<%s>\\n' " + word + b"\x1b[D\x1b[D\x7f")
-        self.assertIn("żółw".encode(), result)
+        session.send(b"printf '<%s>\\n' " + word)
+        result = session.read_until(word) + session.run(b"\x1b[D\x1b[D\x7f")
         self.assertNotIn(b"\\xc5", result)
         self.assertIn("\r\n<żłw>\r\n".encode(), result)
         # Delete removes a whole letter too.
