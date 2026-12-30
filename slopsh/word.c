@@ -94,6 +94,7 @@ int sh_xp_ifs(struct expansion *expansion, const char *name, size_t length)
     if (!sh_is_ifs(name, length))
         return 0;
     (void)sh_ifs_error();
+    expansion->shell->ifs_failed = 1;
     return sh_xp_fail(expansion);
 }
 

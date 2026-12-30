@@ -3644,7 +3644,9 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
     def test_read_with_an_empty_ifs_keeps_the_line(self):
         data = b"  indented\t \n\tb  c \n\n \\ d\\\n"
         whole = b"[  indented\t ][\tb  c ][][ \\ d\\]"
-        for prefix in ("IFS=", "IFS=''", 'IFS=""', "e=; IFS=$e", "IFS= command", "x=1 IFS="):
+        for prefix in ("IFS=", "IFS=''", 'IFS=""', "e=; IFS=$e", "IFS= command", "x=1 IFS=",
+                       "IFS= command -p -p", "IFS= command -pp", "IFS= command -pp --",
+                       "IFS= command -- command -p", "read() { :; }; IFS= command"):
             with self.subTest(prefix=prefix):
                 self.command(f"while {prefix} read -r l; do printf '[%s]' \"$l\"; done; "
                              "printf '%s' \"${x-unset}\"", data=data, output=whole + b"unset")
@@ -3669,7 +3671,10 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                      "IFS=, command read a", "for IFS in a; do printf no; done", 'old="$IFS"',
                      "printf no ${IFS}", "printf no ${IFS+set}", "printf no ${IFS:-x}",
                      ": ${IFS:=x}", "printf no ${#IFS}", "printf no $((IFS))", ": $((IFS = 1))",
-                     "read() { :; }; IFS= read a"):
+                     "read() { :; }; IFS= read a", "IFS= command -v read",
+                     # A program's own redirections and assignments, which its process expands.
+                     "x=$IFS env", "x=$((IFS)) env", "env <$IFS", "env >\"$IFS\"", "command env <$IFS",
+                     "env <<END\n${IFS}\nEND\n:"):
             with self.subTest(text=text):
                 result = self.command(f"{text}; printf after", data=b"v\n", status=1, output=b"",
                                       diagnostic=message)
@@ -3683,6 +3688,14 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                 result = self.command(f"{text}; printf %s $?", data=b"v\n", output=status,
                                       diagnostic=message)
                 self.assertEqual(result.stderr.count(b"\n"), 1, result)
+        # The EXIT trap sees that status, a caller can tell it from a program's own 1, and a subshell
+        # ends alone.
+        self.command("trap 'printf \"trap %s\" $?' EXIT; x=$IFS env; printf after", status=1,
+                     output=b"trap 1", diagnostic=message)
+        self.command("x=1 cat missing 2>f; printf 'after %s' $?", output=b"after 1")
+        self.command("(x=$IFS env; printf no); printf 'after %s' $?", output=b"after 1",
+                     diagnostic=message)
+        self.command('x=one; y=${x:-$IFS} env >"${x:-$IFS}"; printf ok', output=b"ok")
         # A use that does not run, and names that only begin like it, do no harm.
         self.command("if false; then IFS=,; fi; IFSX=1; printf %s $IFSX", output=b"1")
         session = self.terminal()

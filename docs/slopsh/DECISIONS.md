@@ -781,7 +781,11 @@ decision file; the rules and the index of all decisions are in
   2. slopsh does not split words (D-027), so a script that uses `IFS` in another way cannot work.
      Every such use is an error with one message, when it runs. The effect is that of a readonly
      variable: an assignment ends a script, and `export`, `unset`, `local`, `readonly` and `read`
-     fail. `$IFS` ends a script too, because a script reads it only to restore it later.
+     fail. `$IFS` ends a script too, because a script reads it only to restore it later. This
+     holds for the redirections, here-documents and prefix assignments of a program as well. Its
+     own process expands them and tells the shell through a pipe, so the status of a program is
+     never taken for this error. (An unset parameter with `set -u` still fails only that command
+     there, D-036.) Only a shell without a free descriptor cannot be told.
   3. slopsh removes an `IFS` from its environment at the start. POSIX shells do not use such a
      value either, and here an exported empty one would change every `read`.
 - **Alternatives:** an option of `read` would be known by nobody and by no other shell. Real field

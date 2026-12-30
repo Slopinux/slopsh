@@ -134,6 +134,7 @@ static int variable(struct arith *a, const char *name, size_t length, long *valu
     int set;
     if (sh_is_ifs(name, length)) {
         set_subject(a, name, length);
+        a->expansion->shell->ifs_failed = 1;
         return fail(a, SH_IFS_MESSAGE);
     }
     char *text = sh_xp_value(a->expansion->shell, name, length, &set);

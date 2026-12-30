@@ -76,6 +76,7 @@ struct sh_state {
     unsigned call_depth;
     unsigned exec_depth;               /* bounded by SH_EXEC_DEPTH_MAX */
     int read_whole;                    /* `IFS= read`: the next `read` keeps the line's blanks */
+    int ifs_failed;                    /* an expansion used IFS, which ends a script */
     int aborting;                      /* a depth limit unwinds to the top-level command */
     int interrupted;                   /* interactive Ctrl-C abandons the top-level command */
     const char *job_text;              /* pipeline being run, for job listings */
