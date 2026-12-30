@@ -128,15 +128,20 @@ static int set_subject(struct arith *a, const char *name, size_t length)
     return -1;
 }
 
+/* IFS is refused, read or assigned, and the script ends (slopsh-002). */
+static int refuse_ifs(struct arith *a, const char *name, size_t length)
+{
+    set_subject(a, name, length);
+    a->expansion->shell->ifs_failed = 1;
+    return fail(a, SH_IFS_MESSAGE);
+}
+
 /* A variable's value as an integer, optionally signed; empty or unset is 0. */
 static int variable(struct arith *a, const char *name, size_t length, long *value)
 {
     int set;
-    if (sh_is_ifs(name, length)) {
-        set_subject(a, name, length);
-        a->expansion->shell->ifs_failed = 1;
-        return fail(a, SH_IFS_MESSAGE);
-    }
+    if (sh_is_ifs(name, length))
+        return refuse_ifs(a, name, length);
     char *text = sh_xp_value(a->expansion->shell, name, length, &set);
     if (text == NULL && set) {
         errno = ENOMEM;
@@ -398,6 +403,8 @@ static int assignment(struct arith *a, long *value, int skip)
             a->depth--;
             if (skip)
                 return 0;
+            if (sh_is_ifs(start, length))
+                return refuse_ifs(a, start, length);
             if (op_length > 1) {       /* x op= y is x = x op y */
                 char binary_op[3] = {op[0], op_length == 3 ? op[1] : '\0', '\0'};
                 long current;

@@ -3674,6 +3674,7 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                      "read() { :; }; IFS= read a", "IFS= command -v read",
                      # A program's own redirections and assignments, which its process expands.
                      "x=$IFS env", "x=$((IFS)) env", "env <$IFS", "env >\"$IFS\"", "command env <$IFS",
+                     "x=$((IFS=1)) env", "x=$((IFS+=1)) env", "x=$((a = IFS = 1)) env", "env <$((IFS=1))",
                      "env <<END\n${IFS}\nEND\n:"):
             with self.subTest(text=text):
                 result = self.command(f"{text}; printf after", data=b"v\n", status=1, output=b"",
@@ -3690,13 +3691,16 @@ f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                 self.assertEqual(result.stderr.count(b"\n"), 1, result)
         # The EXIT trap sees that status, a caller can tell it from a program's own 1, and a subshell
         # ends alone.
-        self.command("trap 'printf \"trap %s\" $?' EXIT; x=$IFS env; printf after", status=1,
-                     output=b"trap 1", diagnostic=message)
+        for text in ("x=$IFS env", "x=$((IFS=1)) env", "env <$((IFS=1))"):
+            with self.subTest(text=text):
+                self.command(f"trap 'printf \"trap %s\" $?' EXIT; {text}; printf after", status=1,
+                             output=b"trap 1", diagnostic=message)
         self.command("x=1 cat missing 2>f; printf 'after %s' $?", output=b"after 1")
         self.command("(x=$IFS env; printf no); printf 'after %s' $?", output=b"after 1",
                      diagnostic=message)
         self.command('x=one; y=${x:-$IFS} env >"${x:-$IFS}"; printf ok', output=b"ok")
         # A use that does not run, and names that only begin like it, do no harm.
+        self.command("x=$((0 && (IFS=1))) env >f; y=$((1 ? IFSX=2 : (IFS=1))) env >f; printf ok", output=b"ok")
         self.command("if false; then IFS=,; fi; IFSX=1; printf %s $IFSX", output=b"1")
         session = self.terminal()
         self.assertIn(message, session.run(b"IFS=,"))
