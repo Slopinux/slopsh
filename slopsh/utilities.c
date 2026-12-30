@@ -88,15 +88,18 @@ static int blank(const struct line *line, size_t i)
  * backslash-newline continues the line. The line is split at unprotected blanks
  * (space, tab, newline; slopsh has no IFS, D-027): each NAME but the last gets one
  * field, the last gets the rest of the line without its trailing blanks, and
- * NAMEs left over are set empty. Status 0, 1 at end of file (the partial line is
+ * NAMEs left over are set empty. `IFS= read` does not split: the first NAME gets the
+ * line with all its blanks (slopsh-002). Status 0, 1 at end of file (the partial line is
  * still assigned), 2 on an error.
  */
 int sh_read(struct sh_state *shell, char **argv)
 {
+    int whole = shell->read_whole;
     int raw = 0;
     char delimiter = '\n';
     char **arg = argv + 1;
 
+    shell->read_whole = 0;             /* not for a `read` in a trap that runs meanwhile */
     for (; *arg != NULL && (*arg)[0] == '-' && (*arg)[1] != '\0'; arg++) {
         if (strcmp(*arg, "--") == 0) {
             arg++;
@@ -178,11 +181,13 @@ int sh_read(struct sh_state *shell, char **argv)
 
     size_t i = 0;
     for (; *arg != NULL; arg++) {
-        while (i < line.length && blank(&line, i))
+        while (!whole && i < line.length && blank(&line, i))
             i++;
         size_t start = i;
         size_t end;
-        if (arg[1] == NULL) {
+        if (whole) {
+            end = i = line.length;
+        } else if (arg[1] == NULL) {
             end = line.length;
             while (end > start && blank(&line, end - 1))
                 end--;

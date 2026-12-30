@@ -73,6 +73,27 @@ int sh_readonly_error(const char *name)
     return SH_VAR_READONLY;
 }
 
+/* slopsh does not split words (D-027). A script that sets IFS relies on it, so every use
+ * of the name is an error, except `IFS= read`, which eval.c handles (slopsh-002). */
+int sh_is_ifs(const char *name, size_t length)
+{
+    return length == 3 && memcmp(name, "IFS", 3) == 0;
+}
+
+int sh_ifs_error(void)
+{
+    (void)fputs("slopsh: IFS: " SH_IFS_MESSAGE "\n", stderr);
+    return SH_VAR_READONLY;
+}
+
+/* 0, or SH_VAR_READONLY after reporting a name that cannot be changed. */
+static int refused(const struct sh_state *shell, const char *name)
+{
+    if (sh_is_ifs(name, strlen(name)))
+        return sh_ifs_error();
+    return sh_is_readonly(shell, name) ? sh_readonly_error(name) : 0;
+}
+
 static int set_variable(struct sh_state *shell, const char *name, const char *value,
                         int exported)
 {
@@ -119,8 +140,9 @@ static int unset_variable(struct sh_state *shell, const char *name)
 
 int sh_setvar(struct sh_state *shell, const char *name, const char *value, int exported)
 {
-    if (sh_is_readonly(shell, name))
-        return sh_readonly_error(name);
+    int error = refused(shell, name);
+    if (error != 0)
+        return error;
     if (strcmp(name, "OPTIND") == 0)
         sh_getopts_reset();
     return set_variable(shell, name, value, exported || sh_option(SH_OPT_ALLEXPORT));
@@ -128,8 +150,9 @@ int sh_setvar(struct sh_state *shell, const char *name, const char *value, int e
 
 int sh_unsetvar(struct sh_state *shell, const char *name)
 {
-    if (sh_is_readonly(shell, name))
-        return sh_readonly_error(name);
+    int error = refused(shell, name);
+    if (error != 0)
+        return error;
     if (strcmp(name, "OPTIND") == 0)
         sh_getopts_reset();
     return unset_variable(shell, name);
@@ -230,7 +253,8 @@ int sh_readonly(struct sh_state *shell, char **argv)
                 (void)fprintf(stderr, "slopsh: %s: invalid variable name\n", *operand);
             return 2;
         }
-        int result = equals == NULL ? 0 : sh_setvar(shell, *operand, equals + 1, 0);
+        int result = equals != NULL ? sh_setvar(shell, *operand, equals + 1, 0)
+            : sh_is_ifs(*operand, strlen(*operand)) ? sh_ifs_error() : 0;
         if (result == 0)
             result = mark_readonly(shell, *operand);
         if (result == SH_VAR_READONLY)

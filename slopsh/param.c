@@ -280,7 +280,8 @@ int sh_xp_braced(const char **cursor, struct expansion *expansion,
         if (expansion == NULL)
             return 0;
         if (length)
-            return append_length(expansion, name, name_length);
+            return sh_xp_ifs(expansion, name, name_length) < 0 ? -1
+                : append_length(expansion, name, name_length);
         if (*name == '@' || *name == '*')
             return sh_xp_positionals(expansion, *name == '@' || !quoted);
         expansion->other = 1;
@@ -317,5 +318,7 @@ int sh_xp_braced(const char **cursor, struct expansion *expansion,
     *cursor = word_end + 1;
     if (expansion == NULL)
         return 0;
+    if (sh_xp_ifs(expansion, name, name_length) < 0)
+        return -1;
     return evaluate(expansion, name, name_length, colon, operation, word, flags);
 }

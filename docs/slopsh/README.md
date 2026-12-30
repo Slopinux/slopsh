@@ -777,6 +777,7 @@ Stage 5 #13, sixth part (D-033, D-039).
 
 ```sh
 while read -r name size rest; do printf '%s is %s\n' "$name" "$size"; done <list
+while IFS= read -r line; do printf '%s\n' "$line"; done <file    # each line unchanged
 umask 027
 while getopts vo: option; do
     case $option in v) verbose=1 ;; o) output=$OPTARG ;; ?) exit 2 ;; esac
@@ -788,7 +789,9 @@ shift $((OPTIND - 1))
   `DELIM`, a newline by default; `-d ''` stops at NUL) and assigns it. The line is
   split at spaces, tabs and newlines (slopsh has no `IFS`, D-027): each `NAME` but
   the last gets one field; the last gets the rest of the line, with its own blanks
-  kept and trailing blanks removed; extra `NAME`s become empty. Without `-r`, a
+  kept and trailing blanks removed; extra `NAME`s become empty. **`IFS= read`** (an
+  empty value for this one command) does not split: the first `NAME` gets the whole
+  line with all its blanks. Without `-r`, a
   backslash protects the next byte (`a\ b` is one field; with `-d :`, `\:` is a
   plain `:`) and a backslash-newline is removed, joining the lines, also with `-d`.
   NUL bytes are dropped, escaped or not. Status 0; 1 at end of
@@ -878,14 +881,19 @@ reason.
 | 2.14 | `trap` actions, `''`, `-`, numeric reset, `EXIT`, listing that can be read back | `test_trap_runs_between_commands`, `test_trap_exit`, `test_trap_ignore_reset_and_listing`, `test_trap_errors` |
 | XCU utilities | `cd` (`-`, `HOME`, `OLDPWD`), `test`/`[` (argument-count rules), `true`, `false`, `wait`, `jobs`, `fg`, `bg` and job IDs | `test_cd`, `test_test_argument_counts`, `test_test_strings_and_integers`, `test_test_files`, `test_true_and_false`, `test_wait_errors`, `test_jobs_without_job_control`, `test_interactive_job_control` |
 | XCU utilities | `command` (skips functions, removes special builtin properties, `-p`, `-v`, `-V`) | `test_command`, `test_command_errors` |
-| XCU utilities | `read` (`-r`, `-d`, backslash escapes and continuation, the last name takes the rest), `umask` (octal, symbolic, `-S`), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) | `test_read`, `test_read_errors`, `test_umask`, `test_umask_errors`, `test_getopts`, `test_getopts_errors` |
+| XCU utilities | `read` (`-r`, `-d`, backslash escapes and continuation, the last name takes the rest, `IFS= read`), `umask` (octal, symbolic, `-S`), `getopts` (grouped options, arguments, silent mode, `OPTIND` reset) | `test_read`, `test_read_with_an_empty_ifs_keeps_the_line`, `test_read_errors`, `test_umask`, `test_umask_errors`, `test_getopts`, `test_getopts_errors` |
 | — | All of the above together, run through a `#!/bin/slopsh -eu` line on the booted system | `test_posix_script`, *QEMU self-test* (`slopinit-selftest`) |
 
 ### Deviations from POSIX
 
 Each is checked by `test_documented_deviations` unless another test is named.
 
-- **No field splitting and no `IFS`** (D-027): `$x` and `$(cmd)` are one argument
+- **No field splitting and no `IFS`** (D-027, slopsh-002): `IFS= read` keeps the
+  blanks of a line; every other use of the name `IFS`, such as `IFS=,`, `unset IFS`
+  or `"$IFS"`, is an error that says so. An assignment or expansion ends a script
+  with status 1; a builtin such as `export` or `unset` fails. An `IFS` in the
+  environment is ignored and not passed on. `test_other_uses_of_ifs_are_errors`.
+  `$x` and `$(cmd)` are one argument
   each, even when empty; `"$*"` joins with a space. Likewise unquoted `$@` and `$*`
   keep empty parameters as empty arguments, where POSIX deletes them
   (`test_all_positional_parameters`). Splitting is a common source of bugs, and
@@ -897,10 +905,12 @@ Each is checked by `test_documented_deviations` unless another test is named.
   backquotes (use `$(...)`); the redirection `<>`; descriptors above 9;
   the utilities usually built in, such as `alias`, `kill`, `type`, `pwd` and
   `echo` (slopbox provides `echo`, `kill`, `pwd` and `printf` as programs); the
-  variables `PPID`, `LINENO`, `IFS`, `PS1`, `PS2`, `ENV`; the invocation options
-  `-i` and `-s`. Each gives a syntax error or "not found" (127) rather than doing
-  something else. `PS1`/`PS2` stay unsupported; the prompt is configured in
-  `~/.slopsh.conf` instead (D-101).
+  invocation options `-i` and `-s`. Each gives a syntax error or "not found" (127)
+  rather than doing something else.
+- **The names `PPID`, `LINENO`, `PS1`, `PS2` and `ENV` mean nothing to slopsh.** They
+  are ordinary variables: empty until the script or the environment gives them a
+  value, and then without an effect. The prompt is configured in `~/.slopsh.conf`
+  instead (D-101).
 - **A usage error in a special builtin other than `exit`** (for example
   `export bad-name=1`), or a failure such as `unset` of a readonly variable,
   `shift` past `$#` or a `.` file that is not found,
@@ -927,8 +937,9 @@ Each is checked by `test_documented_deviations` unless another test is named.
   `++`, `--` (optional in XCU) and the comma operator are not supported; `$((`
   always starts arithmetic. `test_arithmetic_errors`,
   `test_arithmetic_in_other_contexts`.
-- **`read` without `IFS`** (D-039): fields are split at spaces, tabs and newlines
-  only; no `-p`, `-s`, `-n` or `-t` options. `test_read`.
+- **`read`** (D-039, slopsh-002): fields are split at spaces, tabs and newlines,
+  or not at all with `IFS= read`; no `-p`, `-s`, `-n` or `-t` options. `test_read`,
+  `test_read_with_an_empty_ifs_keeps_the_line`.
 - **`.` takes one operand** (D-035): `. FILE ARG...` is a usage error; POSIX has
   no arguments for `.`. `test_dot_errors`.
 - **`command -v`** prints a program found through an empty `PATH` component as

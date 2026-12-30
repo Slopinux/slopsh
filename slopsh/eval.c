@@ -107,6 +107,19 @@ struct simple {
     int describe;                      /* `command -v` ('v') or `-V` ('V') */
 };
 
+static int run_builtin(struct sh_state *shell, const struct simple *simple)
+{
+    int status = 0;
+    (void)sh_builtin(shell, simple->argv, &status);
+    return status;
+}
+
+/* Whether the command that will run is the builtin `read`. */
+static int runs_read(const struct simple *simple)
+{
+    return simple->run == run_builtin && strcmp(simple->argv[0], "read") == 0;
+}
+
 /* Expands the leading NAME=VALUE words in order, after the redirections, then
  * traces the command for `set -x`. */
 static int assign(struct sh_state *shell, const struct simple *simple)
@@ -115,6 +128,7 @@ static int assign(struct sh_state *shell, const struct simple *simple)
     int trace = sh_option(SH_OPT_XTRACE) &&
         (command->assignment_count != 0 || simple->words[0] != NULL);
     char separator = '\0';
+    int read_whole = 0;
     struct sh_trace line = {0};
     int status = 0;
 
@@ -142,9 +156,12 @@ static int assign(struct sh_state *shell, const struct simple *simple)
             separator = ' ';
         }
         int result = 0;
-        if (simple->mode == ASSIGN_TEMPORARY)
+        /* `IFS= read` keeps the blanks of the line. IFS is not set for it. */
+        int keeps_blanks = strcmp(text, "IFS") == 0 && equals[1] == '\0' && runs_read(simple);
+        read_whole |= keeps_blanks;
+        if (simple->mode == ASSIGN_TEMPORARY && !keeps_blanks)
             result = sh_save_variable(shell, simple->frame, text);
-        if (result >= 0)
+        if (result >= 0 && !keeps_blanks)
             result = sh_setvar(shell, text, equals + 1, simple->mode != ASSIGN_SHELL);
         if (result == SH_VAR_READONLY) {
             status = sh_assignment_error(shell);
@@ -161,15 +178,27 @@ static int assign(struct sh_state *shell, const struct simple *simple)
         sh_trace_finish(&line);
     }
     sh_trace_discard(&line);
+    if (status == 0)
+        shell->read_whole = read_whole;
     return status;
 }
 
 /* Reported before anything runs, so a program never starts with a readonly name
  * changed and a non-interactive shell can stop (XCU 2.8.1). */
-static int check_readonly(struct sh_state *shell, const struct sh_command *command)
+static int check_assignments(struct sh_state *shell, const struct sh_command *command,
+                             char *const *argv)
 {
+    while (*argv != NULL && (strcmp(*argv, "command") == 0 || strcmp(*argv, "-p") == 0 ||
+                             strcmp(*argv, "--") == 0))
+        argv++;
+    int reads = *argv != NULL && strcmp(*argv, "read") == 0;
     for (size_t i = 0; i < command->assignment_count; i++) {
         const struct sh_word *word = &command->words[i];
+        /* `IFS= read` is allowed; assign() sees whether the value is empty. */
+        if (!reads && sh_is_ifs(word->text, word->name_length)) {
+            (void)sh_ifs_error();
+            return sh_assignment_error(shell);
+        }
         if (sh_is_readonly_name(shell, word->text, word->name_length)) {
             (void)fprintf(stderr, "slopsh: %.*s: readonly variable\n",
                           (int)word->name_length, word->text);
@@ -194,13 +223,6 @@ static int run_assignments(struct sh_state *shell, const void *data)
         return status;
     /* With no command name, the last command substitution sets the status. */
     return shell->substitution_ran ? shell->substitution_status : 0;
-}
-
-static int run_builtin(struct sh_state *shell, const struct simple *simple)
-{
-    int status = 0;
-    (void)sh_builtin(shell, simple->argv, &status);
-    return status;
 }
 
 static int run_function(struct sh_state *shell, const struct simple *simple)
@@ -409,7 +431,7 @@ static int execute_simple(struct sh_state *shell, const struct sh_command *comma
             return 1;
     }
     argv[argc] = NULL;
-    if (check_readonly(shell, command) != 0)
+    if (check_assignments(shell, command, argv) != 0)
         return 1;
 
     if (argc == 0)

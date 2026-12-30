@@ -89,10 +89,20 @@ int sh_xp_unset(struct expansion *expansion, const char *name, size_t length)
     return sh_xp_fail(expansion);
 }
 
+int sh_xp_ifs(struct expansion *expansion, const char *name, size_t length)
+{
+    if (!sh_is_ifs(name, length))
+        return 0;
+    (void)sh_ifs_error();
+    return sh_xp_fail(expansion);
+}
+
 __attribute__((noinline))
 int sh_xp_append_value(struct expansion *expansion, const char *name, size_t length)
 {
     char buffer[SH_LINE_MAX + 1];
+    if (sh_xp_ifs(expansion, name, length) < 0)
+        return -1;
     const char *value = expansion_value(expansion->shell, name, length, buffer);
     if (value == NULL)
         return sh_option(SH_OPT_NOUNSET) ? sh_xp_unset(expansion, name, length) : 0;

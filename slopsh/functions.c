@@ -203,6 +203,10 @@ int sh_local(struct sh_state *shell, char **argv)
             (void)fprintf(stderr, "slopsh: %s: invalid variable name\n", argv[i]);
             return 2;
         }
+        if (sh_is_ifs(argv[i], strlen(argv[i]))) {
+            (void)sh_ifs_error();
+            return 1;
+        }
         /* Checked first: saving it would drop the mark when the call returns. */
         if (sh_is_readonly(shell, argv[i])) {
             (void)sh_readonly_error(argv[i]);

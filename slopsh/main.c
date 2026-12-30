@@ -23,6 +23,9 @@ int main(int argc, char **argv)
     int end_options = 0;
     int monitor = -1;                  /* -m or +m given: applied with job control */
 
+    /* XCU 2.5.3: the shell does not use an IFS from its environment (slopsh-002). */
+    if (unsetenv("IFS") < 0)
+        return 1;
     /* XCU: OPTIND is 1 when the shell starts (before options such as -a apply). */
     if (sh_setvar(&shell, "OPTIND", "1", 0) < 0)
         return 1;

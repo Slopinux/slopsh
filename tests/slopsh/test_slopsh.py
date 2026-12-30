@@ -2596,8 +2596,9 @@ EOF""", output=b"hello world sub $name \\ \\x 'q' \"d\"\nline joined\nraw $name 
         # stays as written.
         self.make_files("g", "a1")
         self.command('x="a b"; y="*"; cd g; printf "[%s]" ~ $x $y', output=b"[~][a b][*]")
-        # PPID, LINENO, IFS and PS1 are not set by the shell.
-        self.command('printf "[%s]" "$PPID" "$LINENO" "$IFS" "$PS1"', output=b"[][][][]")
+        # PPID, LINENO, PS1, PS2 and ENV are ordinary names that the shell does not set.
+        self.command('printf "[%s]" "$PPID" "$LINENO" "$PS1" "$PS2" "$ENV"; PS1=x; printf "$PS1"',
+                     output=b"[][][][][]x")
         # A usage error in a special builtin other than exit does not end the script.
         self.command("export bad-name=1; printf ' after %s' $?", output=b" after 2",
                      diagnostic=b"invalid variable name")
@@ -3365,6 +3366,54 @@ printf '[%s]' "$i" "$j"; read k; printf '[%s|%s]' "$?" "$k"; read l; printf '[%s
         self.command("""printf 'from file\\n' >in; read -r v <in; printf '[%s]' "$v"
 f() { local w; read w; printf '[%s]' "$w"; }; f; printf '[%s]' "${w-unset}" """,
                      data=b"typed\n", output=b"[from file][typed][unset]")
+
+    def test_read_with_an_empty_ifs_keeps_the_line(self):
+        data = b"  indented\t \n\tb  c \n\n \\ d\\\n"
+        whole = b"[  indented\t ][\tb  c ][][ \\ d\\]"
+        for prefix in ("IFS=", "IFS=''", 'IFS=""', "e=; IFS=$e", "IFS= command", "x=1 IFS="):
+            with self.subTest(prefix=prefix):
+                self.command(f"while {prefix} read -r l; do printf '[%s]' \"$l\"; done; "
+                             "printf '%s' \"${x-unset}\"", data=data, output=whole + b"unset")
+        # Only that one `read`, and no other command, is changed by it.
+        self.command("IFS= read a b; printf '[%s][%s]' \"$a\" \"$b\"; read c; printf '[%s]' \"$c\"",
+                     data=b" a\\ b \n  c  \n", output=b"[ a b ][][c]")
+        for failing in ("IFS= read a <missing", "IFS= x=$(printf 'a\\000b') read a"):
+            self.command(f"{failing}; read c; printf '[%s]' \"$c\"", data=b"  c  \n",
+                         output=b"[c]", diagnostic=b"slopsh: ")
+        self.command("IFS= read -x a; read c; printf '[%s]' \"$c\"", data=b"  c  \n",
+                     output=b"[c]", diagnostic=b"usage: read")
+        # An IFS from the environment means nothing, as POSIX says, and is not passed on.
+        result = self.run_shell("-c", "read c; printf '[%s]' \"$c\"; env", data=b" c \n",
+                                env=dict(self.env, IFS=""))
+        self.assertEqual((result.stdout, result.stderr),
+                         (b"[c]PATH=" + str(self.work).encode() + b"\nINHERITED=parent\n", b""))
+
+    def test_other_uses_of_ifs_are_errors(self):
+        message = b"IFS: not supported"
+        # Those that end a script: assignments and expansions, as for a readonly variable.
+        for text in ("IFS=,", "IFS=", "IFS=: read a", "IFS=, printf no", "IFS= printf no",
+                     "IFS=, command read a", "for IFS in a; do printf no; done", 'old="$IFS"',
+                     "printf no ${IFS}", "printf no ${IFS+set}", "printf no ${IFS:-x}",
+                     ": ${IFS:=x}", "printf no ${#IFS}", "printf no $((IFS))", ": $((IFS = 1))",
+                     "read() { :; }; IFS= read a"):
+            with self.subTest(text=text):
+                result = self.command(f"{text}; printf after", data=b"v\n", status=1, output=b"",
+                                      diagnostic=message)
+                self.assertEqual(result.stderr.count(b"\n"), 1, result)
+        # Those of a builtin, which fails.
+        for text, status in (("export IFS", b"1"), ("export IFS=x", b"1"), ("unset IFS", b"1"),
+                             ("readonly IFS", b"1"), ("readonly IFS=x", b"1"), ("read IFS", b"2"),
+                             ("getopts a IFS", b"2"), ("f() { local IFS=x; }; f", b"1"),
+                             ("f() { local IFS; }; f", b"1")):
+            with self.subTest(text=text):
+                result = self.command(f"{text}; printf %s $?", data=b"v\n", output=status,
+                                      diagnostic=message)
+                self.assertEqual(result.stderr.count(b"\n"), 1, result)
+        # A use that does not run, and names that only begin like it, do no harm.
+        self.command("if false; then IFS=,; fi; IFSX=1; printf %s $IFSX", output=b"1")
+        session = self.terminal()
+        self.assertIn(message, session.run(b"IFS=,"))
+        self.assertIn(b"[ v]", session.run(b"printf ' v\\n' | { IFS= read x; printf \"[$x]\"; }"))
 
     def test_read_errors(self):
         for text, message in (("read", b"usage: read"), ("read -x a", b"usage: read"),

@@ -75,6 +75,7 @@ struct sh_state {
     int returning;                     /* `return` from the current function */
     unsigned call_depth;
     unsigned exec_depth;               /* bounded by SH_EXEC_DEPTH_MAX */
+    int read_whole;                    /* `IFS= read`: the next `read` keeps the line's blanks */
     int aborting;                      /* a depth limit unwinds to the top-level command */
     int interrupted;                   /* interactive Ctrl-C abandons the top-level command */
     const char *job_text;              /* pipeline being run, for job listings */
@@ -289,13 +290,18 @@ int sh_parse_substitution(const char *inner, struct sh_arena *arena,
                           struct sh_pipeline **list, struct sh_syntax_error *error);
 
 /* Variables and functions (variables.c, functions.c). sh_setvar and sh_unsetvar
- * return -1 with errno set, or SH_VAR_READONLY after reporting the readonly name. */
+ * return -1 with errno set, or SH_VAR_READONLY after reporting the readonly name or
+ * IFS, which cannot be used as a variable (slopsh-002). */
 enum { SH_VAR_READONLY = -2 };
 const char *sh_getvar(const struct sh_state *shell, const char *name);
 int sh_setvar(struct sh_state *shell, const char *name, const char *value, int exported);
 int sh_unsetvar(struct sh_state *shell, const char *name);
 int sh_is_readonly(const struct sh_state *shell, const char *name);
 int sh_is_readonly_name(const struct sh_state *shell, const char *name, size_t length);
+int sh_is_ifs(const char *name, size_t length);
+#define SH_IFS_MESSAGE "not supported, because slopsh does not split words " \
+    "(only `IFS= read` keeps blanks)"
+int sh_ifs_error(void);
 int sh_export_variable(struct sh_state *shell, const char *name);
 int sh_readonly_error(const char *name);
 /* Restores a saved variable even if it was made readonly since, and drops the mark. */
