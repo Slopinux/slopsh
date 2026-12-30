@@ -479,6 +479,16 @@ remove) printf 'alpha\nalpine\nzeta\n' ;;
 esac
 """
 
+    def test_editor_completes_whole_letters(self):
+        self.make_files("u", "xé", "xè", "ya字", "ya孖", "zé", "zéa")
+        (self.work / "u" / os.fsdecode(b"v\xc3")).touch()      # not UTF-8
+        (self.work / "u" / "vé").touch()
+        session = self.editor_terminal()
+        for typed, output in ((b"u/x\tq", b"u/xq"), (b"u/y\tq", b"u/yaq"), (b"u/v\tq", b"u/vq"),
+                              (b"u/z\ta", "u/zéa".encode()), ("u/xé\t".encode(), "u/xé".encode())):
+            with self.subTest(typed=typed):
+                self.assertIn(b"\r\n[" + output + b"]", session.run(b"printf '[%s]' " + typed))
+
     def hook_terminal(self, shell=SHELL, **variables):
         helper = self.work / "spam"
         helper.write_text(self.HOOK_HELPER % self.work)
@@ -1049,6 +1059,40 @@ esac
                 output = session.read_prompt()
                 self.assertIn(b"tiny", output)
                 self.assertNotIn(b"\x1b[", output)
+
+    def test_editor_returns_after_a_narrow_window(self):
+        def resize(columns):
+            fcntl.ioctl(session.primary, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", 24, columns, 0, 0))
+
+        def run(line):
+            session.send(line + b"\n")
+            return session.read_prompt()
+
+        session = self.editor_terminal(columns=80)
+        run(b"printf '[%s]' first")
+        resize(3)
+        run(b":")                              # the prompt before this line had the editor
+        self.assertNotIn(b"\x1b", run(b"printf '[%s]' narrow"))
+        resize(80)
+        run(b":")
+        self.assertIn(b"\r\n[first]", run(b"printf '[%s]' fir\x1b[C"))
+        self.assertIn(b"\r\n[first]", run(b"\x1b[A"))
+        # A window that gets narrow between two lines of a command does not end the shell.
+        run(b"printf '[%s]' 'a")
+        resize(3)
+        run(b"b")
+        shown = run(b"c'")
+        self.assertIn(b"\r\n[a\r\nb\r\nc]", shown)
+        self.assertNotIn(b"\x1b", shown)
+        resize(80)
+        run(b":")
+        self.assertIn(b"\r\n[first]", run(b"printf '[%s]' fir\x1b[C"))
+        # Nor does an error in such a command lose its place.
+        run(b":; printf '[%s]' 'a")
+        resize(3)
+        run(b"b")
+        self.assertIn(b"stdin:14:4: unexpected ')'", run(b"c' )"))
 
     def test_prompt_quoted_escapes(self):
         mark = "#" if os.geteuid() == 0 else "$"

@@ -14,6 +14,11 @@ struct matches {
     int found, multiple, directory;
 };
 
+static int continuation(char c)
+{
+    return ((unsigned char)c & 0xc0) == 0x80;
+}
+
 static void match(struct matches *matches, const char *name, int directory)
 {
     if (!matches->found) {
@@ -26,6 +31,14 @@ static void match(struct matches *matches, const char *name, int directory)
         size_t i = 0;
         while (i < matches->common && matches->name[i] == name[i])
             i++;
+        /* Two letters may begin with the same bytes in UTF-8. Leave out such a part. */
+        size_t lead = i;
+        if (continuation(matches->name[i]) || continuation(name[i])) {
+            while (lead > 0 && continuation(matches->name[--lead]))
+                ;
+            if ((unsigned char)matches->name[lead] >= 0xc0)
+                i = lead;
+        }
         matches->common = i;
     }
 }

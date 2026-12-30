@@ -71,7 +71,7 @@ command when it is submitted in full.
 Tab searches executable regular files on `PATH` in simple command positions
 (including after `|`), and files or directories for arguments, redirections
 and explicit paths. A unique match can add a space or a directory slash;
-multiple matches extend only to their common prefix. If there is no extension,
+multiple matches extend only to their common prefix, in whole letters. If there is no extension,
 the editor rings the bell. Literal and backslash-escaped prefixes are supported;
 there is no completion inside quotes, expansions or here-documents. Hidden
 names are offered only after a leading dot. Inserted shell metacharacters are
@@ -201,7 +201,8 @@ cells and leaving the last column unused to avoid wrapping. Long directory
 paths keep their tail within that budget; literal text is cut at a whole glyph.
 The editor uses at most 240 columns. If even the minimum editing row cannot
 fit (or the terminal shrinks between prompt building and editor entry), it
-uses the plain line reader instead of issuing cursor moves outside the row. The prompt
+uses the plain line reader for the rest of that command instead of issuing cursor moves
+outside the row. The next command has the editor again if the window is wide enough. The prompt
 is rebuilt once per command into fixed buffers, without starting a process or
 allocating memory; the user name is resolved once at startup, the directory once
 per prompt, and `clock_gettime` is called twice around an executed command. The
