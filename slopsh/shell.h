@@ -409,5 +409,6 @@ void sh_discard_fds(const struct sh_saved_fd saved[SH_FD_MAX + 1]);
 int sh_apply_redirect(const struct sh_redirect *redirect, const char *operand,
                       size_t length);
 int sh_is_terminal(int fd);
+void sh_terminal_new_line(void);
 
 #endif

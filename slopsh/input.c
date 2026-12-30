@@ -189,8 +189,10 @@ static int run_input(struct sh_input *input, struct sh_state *shell, struct sh_e
 
     for (size_t number = 1; !sh_unwinding(shell); number++) {
         struct sh_prompt prompt = {0};
-        if (interactive && used == 0)
+        if (interactive && used == 0) {
+            sh_terminal_new_line();
             (void)sh_jobs_notify(shell, NULL);
+        }
         if (edit != NULL && used == 0) {
             sh_prompt_build(&edit->config, shell, edit->user, &prompt);
             input->prompt = prompt.left;

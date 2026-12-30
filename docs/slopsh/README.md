@@ -33,6 +33,10 @@ other than `dumb`. With `TERM=dumb` or `TERM` unset, slopsh uses the existing
 terminal line discipline and emits no editor escapes. Scripts and pipe input do
 not use the editor, load history or read its configuration.
 
+The prompt begins in the first column. If the output of a command does not end with
+a newline, slopsh starts a new line before the prompt, also with `TERM=dumb`, so
+`printf abc` shows `abc` and the prompt below it (slopsh-003).
+
 | Key | Action |
 |---|---|
 | Left / Right, Ctrl-B / Ctrl-F | Move one character; at a line boundary, cross to the adjacent line. Right or Ctrl-F at the end of the draft accepts the visible part of a suggestion. |

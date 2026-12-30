@@ -76,6 +76,46 @@ def visible(data):
     return ANSI_SEQUENCE.sub(b"", data)
 
 
+def screen(data, columns=80):
+    """The lines that a terminal shows after `data`, without the blanks at their ends. It knows
+    what slopsh writes: a line that is full wraps when the next character comes."""
+    lines, row, column = [[]], 0, 0
+    text = data.decode()
+    while text:
+        found = re.match(r"\x1b\[([0-9;]*)([A-Za-z])", text)
+        if found:
+            number, final = int(found[1]) if found[1].isdigit() else 0, found[2]
+            if final == "G":
+                column = min(max(number, 1), columns) - 1
+            elif final == "K" and not number:
+                del lines[row][column:]
+            elif final == "H" and not number:
+                row = column = 0
+            elif final == "J" and number == 2:
+                lines = [[] for _ in lines]
+            elif final != "m":
+                raise AssertionError(f"unexpected sequence {found[0]!r}")
+            text = text[found.end():]
+            continue
+        character, text = text[0], text[1:]
+        if character == "\r":
+            column = 0
+        elif character == "\n":
+            row += 1
+        elif character >= " ":
+            if column == columns:
+                row, column = row + 1, 0
+        elif character != "\a":
+            raise AssertionError(f"unexpected character {character!r}")
+        while row >= len(lines):
+            lines.append([])
+        if character >= " ":
+            lines[row] += " " * (column + 1 - len(lines[row]))
+            lines[row][column] = character
+            column += 1
+    return ["".join(line).rstrip() for line in lines]
+
+
 class Terminal:
     """slopsh on a pseudo-terminal, as its controlling terminal (a session leader)."""
 
@@ -1034,6 +1074,43 @@ esac
                     session.send(b"\n")
                     result = session.read_prompt()
                     self.assertIn(b"\r\n<abZc" + b"x" * (columns + 10) + b">\r\n", result)
+
+    def test_prompt_starts_in_the_first_column(self):
+        for variables in ({"TERM": "xterm"}, {"TERM": "dumb"}):
+            for columns in (0, 20):
+                with self.subTest(variables=variables, columns=columns):
+                    session = Terminal(self, dict(self.env, **variables), self.work, columns)
+                    self.addCleanup(session.close)
+                    width = columns or 80
+                    shown = session.read_until(b"slopsh$ ")
+                    self.assertEqual(shown[-10:], b"slopsh$ ")
+                    for command, output in ((b"printf abc", ["abc"]), (b"printf a", ["a"]),
+                                            (b"printf 'a\\n'", ["a"]), (b":", []),
+                                            (b"printf 'a\\n\\nb'", ["a", "", "b"]),
+                                            (b"printf %020d 1", ["0" * 19 + "1"]),
+                                            (b"printf %021d 1", ["0" * 20 + "1"] if width > 21
+                                             else ["0" * 20, "1"])):
+                        shown += session.run(command)
+                        end = screen(shown, width)
+                        self.assertEqual(end[-1], "slopsh$")
+                        self.assertEqual(end[len(end) - 1 - len(output):-1], output, shown)
+                    # The line that is typed next does not touch the output.
+                    session.run(b"printf abc")
+                    shown = session.run(b"printf x | wc -c")
+                    self.assertNotIn("abc", " ".join(screen(shown, width)))
+        # An ordinary prompt has no additional byte.
+        session = self.editor_terminal()
+        self.assertTrue(session.run(b"printf 'a\\n'").endswith(b"\r\na\r\nslopsh$ "))
+        self.assertTrue(session.run(b":").endswith(b"\r\nslopsh$ "))
+        self.assertTrue(session.run(b"printf abc").endswith(b"\r\nabc\n\rslopsh$ "))
+        # Ctrl-C in a builtin leaves ^C on the line; so may a job report follow such output.
+        session.send(b": >started; read x\n")
+        self.wait_for((self.work / "started").exists, "the line before `read`")
+        self.wait_for(lambda: asleep(session.child.pid), "`read` to block")
+        session.send(b"\x03")
+        self.assertTrue(session.read_until(b"slopsh$ ").endswith(b"^C\n\rslopsh$ "))
+        session.run(b": & printf '%s abc' $!; wait")
+        self.assertNotIn(b"abc[", session.run(b""))
 
     def test_editor_dumb_and_nonterminal_have_no_escapes(self):
         env = dict(self.env, TERM="dumb", HOME=str(self.work))
