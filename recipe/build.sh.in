@@ -6,7 +6,7 @@ cd /build/src/slopsh-@VERSION@
 mkdir -p "$DESTDIR/bin"
 # Without -O1 deeply nested scripts need more than 1 MiB of stack (slopsh-001).
 for source in slopsh/*.c; do
-    /deps/slopcc/bin/slopcc -O1 -c -I/deps/slopcc/include -o "$source.o" "$source"
+    /deps/slopcc/bin/slopcc -O1 -c -I/deps/sloplibc/include -o "$source.o" "$source"
 done
 /deps/slopcc/bin/slopld -static -o "$DESTDIR/bin/slopsh" slopsh/*.o \
-    /deps/slopcc/lib/start.o /deps/slopcc/lib/libsloplibc.a
+    /deps/sloplibc/lib/start.o /deps/sloplibc/lib/libsloplibc.a

@@ -1,7 +1,8 @@
 # slopsh decisions
 
-Decisions that apply only to slopsh. Numbers are shared with every other
-decision file; the rules and the index of all decisions are in
+Decisions that apply only to slopsh. New ones are numbered `slopsh-NNN`,
+starting at 001. The older `D-NNN` entries keep their numbers; the rules and the
+index of those numbers are in
 [docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md).
 
 ---
